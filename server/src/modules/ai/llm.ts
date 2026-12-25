@@ -11,7 +11,7 @@ export interface LlmClient {
   generateText(prompt: string, systemPrompt?: string): Promise<string | null>;
 }
 
-const DEFAULT_GEMINI_MODEL = "gemini-2.0-flash";
+const DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest";
 const DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant";
 
 export function createLlmClient(config: LlmConfig): LlmClient {
