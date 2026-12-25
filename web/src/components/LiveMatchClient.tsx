@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import AuthModal from "@/components/AuthModal";
 import { computeReconnectDelayMs, mergeBallsWithGapCheck } from "@/lib/ballStream";
+import {
+  formatLastUpdated,
+  loadScorecardSnapshot,
+  saveScorecardSnapshot,
+} from "@/lib/offlineCache";
 import type {
   AskResponse,
   BallRecord,
@@ -65,6 +70,8 @@ export default function LiveMatchClient() {
   const [connState, setConnState] = useState<ConnState>("connecting");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isOffline, setIsOffline] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
 
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<PublicUser | null>(null);
@@ -122,10 +129,12 @@ export default function LiveMatchClient() {
       const data = (await res.json()) as {
         match: MatchInfo;
         score: MatchScoreSummary;
+        updatedAt?: string;
       };
       if (!unmountedRef.current) {
         setMatch(data.match);
         setScore(data.score);
+        setLastUpdated(data.updatedAt ?? new Date().toISOString());
         setErrorText(null);
       }
     } catch (err) {
@@ -215,6 +224,48 @@ export default function LiveMatchClient() {
       refillingRef.current = false;
     }
   }, [mergeBalls, refreshScore]);
+
+  // Hydrate offline snapshot and register PWA service worker.
+  useEffect(() => {
+    setIsOffline(!window.navigator.onLine);
+    const snapshot = loadScorecardSnapshot(window.localStorage);
+    if (snapshot) {
+      setMatch(snapshot.match);
+      setScore(snapshot.score);
+      setBalls(snapshot.balls);
+      setLastUpdated(snapshot.updatedAt);
+      const maxCachedSeq = snapshot.balls[0]?.seq ?? 0;
+      if (maxCachedSeq > lastSeqRef.current) {
+        lastSeqRef.current = maxCachedSeq;
+      }
+      setLoading(false);
+    }
+
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
+    if ("serviceWorker" in window.navigator) {
+      window.navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    }
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
+  // Persist latest scorecard snapshot for offline viewing.
+  useEffect(() => {
+    if (!match || !score || !lastUpdated) return;
+    saveScorecardSnapshot(window.localStorage, {
+      match,
+      score,
+      balls: balls.slice(0, 30),
+      updatedAt: lastUpdated,
+    });
+  }, [balls, lastUpdated, match, score]);
 
   // Restore saved session if present.
   useEffect(() => {
@@ -532,6 +583,14 @@ export default function LiveMatchClient() {
       </header>
 
       <section className="scorecard" aria-live="polite" aria-label="Live scoreboard">
+        {(isOffline || (connState !== "live" && lastUpdated)) && (
+          <div className="offline-banner" role="status">
+            {isOffline
+              ? "Offline — showing cached scorecard."
+              : "Live connection interrupted — showing last synced scorecard."}{" "}
+            Last updated: {formatLastUpdated(lastUpdated)}
+          </div>
+        )}
         {loading ? (
           <p className="muted-text">Loading match scoreboard…</p>
         ) : errorText && !current ? (
@@ -564,6 +623,12 @@ export default function LiveMatchClient() {
             )}
 
             {score?.resultText && <p className="result-banner">{score.resultText}</p>}
+
+            {lastUpdated && (
+              <p className="cycle-tag" style={{ marginTop: "0.5rem" }}>
+                Last updated: {formatLastUpdated(lastUpdated)}
+              </p>
+            )}
 
             {recentBalls.length > 0 && (
               <div className="strip-row" aria-label="Recent deliveries">
