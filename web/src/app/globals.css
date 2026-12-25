@@ -675,3 +675,29 @@ select {
   border-color: var(--accent);
   color: #6ee7b7;
 }
+
+.drs-box {
+  margin-top: 0.65rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  border: 1px solid var(--border);
+}
+
+.drs-upheld {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #a7f3d0;
+}
+
+.drs-overturned {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.45);
+  color: #fecdd3;
+}
+
+.drs-detail {
+  margin: 0.3rem 0 0;
+  color: #e2e8f0;
+  word-break: break-word;
+}

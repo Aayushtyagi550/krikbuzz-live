@@ -13,6 +13,8 @@ import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
 import { createChatRouter } from "./modules/chat/chat.routes.js";
 import { ChatService } from "./modules/chat/chat.service.js";
+import { createDrsRouter } from "./modules/drs/drs.routes.js";
+import { DrsService } from "./modules/drs/drs.service.js";
 import { createMatchesRouter } from "./modules/matches/matches.routes.js";
 import { createPredictionsRouter } from "./modules/predictions/predictions.routes.js";
 import { PredictionsService } from "./modules/predictions/predictions.service.js";
@@ -81,6 +83,7 @@ export function createApp({ pool, config, simulator, wsHub, llm }: AppDependenci
 
   const commentaryService = new CommentaryService(pool, activeLlm, activeWsHub);
   const askService = new AskService(pool, activeLlm);
+  const drsService = new DrsService(pool);
   const chatService = new ChatService(pool, activeLlm, activeWsHub);
   const predictionsService = new PredictionsService(pool);
 
@@ -99,6 +102,7 @@ export function createApp({ pool, config, simulator, wsHub, llm }: AppDependenci
   app.use("/api/matches", createPredictionsRouter(predictionsService, authMiddleware));
   app.use("/api/matches", createChatRouter(chatService, authMiddleware));
   app.use("/api/matches", createAskRouter(askService));
+  app.use("/api/matches", createDrsRouter(drsService, authMiddleware));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

@@ -15,6 +15,7 @@ import type {
   ChatMessageRecord,
   ChatWsMessage,
   CommentaryWsMessage,
+  DrsVerdictResponse,
   LeaderboardEntry,
   MatchInfo,
   MatchScoreSummary,
@@ -93,11 +94,15 @@ export default function LiveMatchClient() {
   const [chatSending, setChatSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
-  // Ask state
+  // Ask & DRS state
   const [askInput, setAskInput] = useState("");
   const [askLoading, setAskLoading] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [askHistory, setAskHistory] = useState<Array<{ question: string; response: AskResponse }>>([]);
+  const [drsResults, setDrsResults] = useState<Record<string, DrsVerdictResponse>>({});
+  const [drsRemaining, setDrsRemaining] = useState<number | null>(null);
+  const [drsLoadingId, setDrsLoadingId] = useState<string | null>(null);
+  const [drsError, setDrsError] = useState<string | null>(null);
 
   // Leaderboard state
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -195,6 +200,20 @@ export default function LiveMatchClient() {
     }
   }, []);
 
+  const loadDrsStatus = useCallback(async (authToken: string) => {
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/drs/status`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { reviewsRemaining: number };
+      if (!unmountedRef.current) setDrsRemaining(data.reviewsRemaining);
+    } catch {
+      // Ignore transient status fetch failure.
+    }
+  }, []);
+
   const mergeBalls = useCallback((incoming: BallRecord[]) => {
     if (incoming.length === 0) return;
     setBalls((prev) => {
@@ -284,9 +303,10 @@ export default function LiveMatchClient() {
         setToken(saved);
         setUser(data.user);
         void loadMyPredictions(saved);
+        void loadDrsStatus(saved);
       })
       .catch(() => undefined);
-  }, [loadMyPredictions]);
+  }, [loadDrsStatus, loadMyPredictions]);
 
   // Default prediction target to next open over.
   useEffect(() => {
@@ -399,13 +419,15 @@ export default function LiveMatchClient() {
     if (activeTab === "leaderboard") void loadLeaderboard();
     if (activeTab === "chat") void loadChat();
     if (activeTab === "predict" && token) void loadMyPredictions(token);
-  }, [activeTab, loadChat, loadLeaderboard, loadMyPredictions, token]);
+    if (activeTab === "ask" && token) void loadDrsStatus(token);
+  }, [activeTab, loadChat, loadDrsStatus, loadLeaderboard, loadMyPredictions, token]);
 
   const handleAuthenticated = (nextToken: string, nextUser: PublicUser) => {
     window.localStorage.setItem(TOKEN_KEY, nextToken);
     setToken(nextToken);
     setUser(nextUser);
     void loadMyPredictions(nextToken);
+    void loadDrsStatus(nextToken);
   };
 
   const handleLogout = () => {
@@ -413,6 +435,7 @@ export default function LiveMatchClient() {
     setToken(null);
     setUser(null);
     setMyPredictions([]);
+    setDrsRemaining(null);
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
@@ -517,6 +540,55 @@ export default function LiveMatchClient() {
       setAskError(err instanceof Error ? err.message : "Failed to ask the match");
     } finally {
       setAskLoading(false);
+    }
+  };
+
+  const handleChallengeClaim = async (claimId: string) => {
+    if (!token) {
+      setShowAuth(true);
+      return;
+    }
+    setDrsLoadingId(claimId);
+    setDrsError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/drs`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ claimId }),
+      });
+      const data = (await res.json()) as DrsVerdictResponse & { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? `DRS review failed (${res.status})`);
+      }
+      setDrsResults((prev) => ({ ...prev, [claimId]: data }));
+      setDrsRemaining(data.reviewsRemaining);
+    } catch (err) {
+      setDrsError(err instanceof Error ? err.message : "DRS review failed");
+    } finally {
+      setDrsLoadingId(null);
+    }
+  };
+
+  const handleCreateDemoWrongClaim = async () => {
+    if (!token || user?.role !== "admin") return;
+    setDrsError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/drs/demo-wrong`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json()) as AskResponse & { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? "Failed to create demo wrong claim");
+      }
+      setAskHistory((prev) =>
+        [{ question: "[Admin Test Mode] Wrong score claim", response: data }, ...prev].slice(0, 12)
+      );
+    } catch (err) {
+      setDrsError(err instanceof Error ? err.message : "Failed to create demo wrong claim");
     }
   };
 
@@ -890,10 +962,19 @@ export default function LiveMatchClient() {
             aria-labelledby="tab-ask"
             className="panel-card"
           >
-            <h2 className="section-heading">Ask the Match</h2>
+            <h2 className="section-heading">Ask the Match &amp; DRS</h2>
             <p className="helper-text">
               Stats are computed strictly from stored balls in the current cycle. Predictions and opinions are refused.
+              {drsRemaining !== null ? ` DRS reviews left this innings: ${drsRemaining}/2.` : ""}
             </p>
+
+            {user?.role === "admin" && (
+              <div style={{ marginBottom: "0.65rem" }}>
+                <button type="button" className="ghost-btn" onClick={() => void handleCreateDemoWrongClaim()}>
+                  Admin Test Mode: Create Wrong Claim (Demo)
+                </button>
+              </div>
+            )}
 
             <div className="chip-row">
               {QUICK_QUESTIONS.map((q) => (
@@ -937,25 +1018,63 @@ export default function LiveMatchClient() {
                 {askError}
               </p>
             )}
+            {drsError && (
+              <p className="inline-error" role="alert">
+                {drsError}
+              </p>
+            )}
 
             {askHistory.length === 0 ? (
               <p className="muted-text" style={{ marginTop: "0.9rem" }}>
-                Try asking a question above to see verified stats and claim references.
+                Try asking a question above to see verified stats and challenge any claim with DRS.
               </p>
             ) : (
               <ul className="ask-list">
-                {askHistory.map((item, idx) => (
-                  <li key={`${item.response.claimId ?? "refusal"}-${idx}`} className="ask-card">
-                    <p className="ask-q">{item.question}</p>
-                    <p className="ask-a">{item.response.answer}</p>
-                    {item.response.claimId && (
-                      <p className="ask-meta">
-                        Claim ID: <code>{item.response.claimId.slice(0, 8)}</code> · Balls:{" "}
-                        {item.response.ball_seqs.length}
-                      </p>
-                    )}
-                  </li>
-                ))}
+                {askHistory.map((item, idx) => {
+                  const claimId = item.response.claimId;
+                  const verdict = claimId ? drsResults[claimId] : undefined;
+                  return (
+                    <li key={`${claimId ?? "refusal"}-${idx}`} className="ask-card">
+                      <p className="ask-q">{item.question}</p>
+                      <p className="ask-a">{item.response.answer}</p>
+                      {claimId && (
+                        <div className="ask-meta">
+                          <span>
+                            Claim <code>{claimId.slice(0, 8)}</code> · Balls:{" "}
+                            {item.response.ball_seqs.length}
+                          </span>
+                          <button
+                            type="button"
+                            className="ghost-btn"
+                            disabled={drsLoadingId === claimId}
+                            onClick={() => void handleChallengeClaim(claimId)}
+                          >
+                            {drsLoadingId === claimId ? "Reviewing…" : "Challenge (DRS)"}
+                          </button>
+                        </div>
+                      )}
+                      {verdict && (
+                        <div className={`drs-box drs-${verdict.verdict}`} role="status">
+                          <strong>
+                            {verdict.verdict === "upheld"
+                              ? "DRS UPHELD (claim verified — review used)"
+                              : "DRS OVERTURNED (claim wrong — review retained!)"}
+                          </strong>
+                          <p className="drs-detail">
+                            Claimed: <code>{verdict.originalValue}</code> · Recomputed:{" "}
+                            <code>{verdict.recomputedValue}</code>
+                          </p>
+                          <p className="drs-detail">
+                            Supporting balls ({verdict.supportingBalls.length}):{" "}
+                            {verdict.supportingBalls
+                              .map((b) => `#${b.seq} (${b.runs_bat + b.extras}${b.wicket ? "W" : ""})`)
+                              .join(", ")}
+                          </p>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>
