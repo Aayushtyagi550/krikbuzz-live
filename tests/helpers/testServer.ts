@@ -5,6 +5,7 @@ import { createApp } from "../../server/src/app.js";
 import { runMigrations } from "../../server/src/db/migrate.js";
 import { createPool } from "../../server/src/db/pool.js";
 import { seedDatabase } from "../../server/src/db/seed.js";
+import type { LlmClient } from "../../server/src/modules/ai/llm.js";
 import { MatchSimulator, type MatchSimulatorOptions } from "../../server/src/modules/simulator/simulator.js";
 import type { WsHub } from "../../server/src/modules/ws/ws.hub.js";
 
@@ -20,7 +21,8 @@ export interface TestContext {
 }
 
 export async function startTestServer(
-  simulatorOptions: MatchSimulatorOptions = {}
+  simulatorOptions: MatchSimulatorOptions = {},
+  options: { llm?: LlmClient } = {}
 ): Promise<TestContext> {
   const databaseUrl = process.env.TEST_DATABASE_URL;
   if (!databaseUrl) {
@@ -50,6 +52,7 @@ export async function startTestServer(
       jwtExpiresIn: "1d",
     },
     simulator,
+    llm: options.llm,
   });
 
   const server = http.createServer(app);

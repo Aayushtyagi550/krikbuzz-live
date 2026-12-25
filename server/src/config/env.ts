@@ -18,6 +18,10 @@ export interface AppConfig {
   adminEmail: string;
   adminPassword: string;
   adminName: string;
+  llmProvider: "gemini" | "groq";
+  llmApiKey: string;
+  llmModel: string;
+  llmTimeoutMs: number;
 }
 
 function parseOrigins(raw: string | undefined): string[] {
@@ -54,5 +58,10 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     adminEmail: (overrides.adminEmail ?? process.env.ADMIN_EMAIL ?? "admin@krikbuzz.live").trim().toLowerCase(),
     adminPassword: overrides.adminPassword ?? process.env.ADMIN_PASSWORD ?? "",
     adminName: (overrides.adminName ?? process.env.ADMIN_NAME ?? "Match Admin").trim(),
+    llmProvider:
+      (overrides.llmProvider ?? (process.env.LLM_PROVIDER === "groq" ? "groq" : "gemini")),
+    llmApiKey: (overrides.llmApiKey ?? process.env.LLM_API_KEY ?? "").trim(),
+    llmModel: (overrides.llmModel ?? process.env.LLM_MODEL ?? "").trim(),
+    llmTimeoutMs: overrides.llmTimeoutMs ?? Number(process.env.LLM_TIMEOUT_MS ?? 3500),
   };
 }

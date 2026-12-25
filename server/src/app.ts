@@ -5,8 +5,14 @@ import type { AppConfig } from "./config/env.js";
 import { checkDbHealth } from "./db/pool.js";
 import { createAuthMiddleware } from "./middleware/auth.js";
 import { errorHandler } from "./middleware/errorHandler.js";
+import { createAskRouter } from "./modules/ai/ask.routes.js";
+import { AskService } from "./modules/ai/ask.js";
+import { CommentaryService } from "./modules/ai/commentary.js";
+import { createLlmClient, type LlmClient } from "./modules/ai/llm.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
+import { createChatRouter } from "./modules/chat/chat.routes.js";
+import { ChatService } from "./modules/chat/chat.service.js";
 import { createMatchesRouter } from "./modules/matches/matches.routes.js";
 import { createPredictionsRouter } from "./modules/predictions/predictions.routes.js";
 import { PredictionsService } from "./modules/predictions/predictions.service.js";
@@ -15,9 +21,11 @@ import { WsHub } from "./modules/ws/ws.hub.js";
 
 export interface AppDependencies {
   pool: Pool;
-  config: Pick<AppConfig, "webOrigins" | "jwtSecret" | "jwtExpiresIn">;
+  config: Pick<AppConfig, "webOrigins" | "jwtSecret" | "jwtExpiresIn"> &
+    Partial<Pick<AppConfig, "llmProvider" | "llmApiKey" | "llmModel" | "llmTimeoutMs">>;
   simulator?: MatchSimulator;
   wsHub?: WsHub;
+  llm?: LlmClient;
 }
 
 export interface CreatedApp {
@@ -26,7 +34,7 @@ export interface CreatedApp {
   wsHub: WsHub;
 }
 
-export function createApp({ pool, config, simulator, wsHub }: AppDependencies): CreatedApp {
+export function createApp({ pool, config, simulator, wsHub, llm }: AppDependencies): CreatedApp {
   const app = express();
 
   const allowedOrigins = new Set(config.webOrigins);
@@ -62,11 +70,24 @@ export function createApp({ pool, config, simulator, wsHub }: AppDependencies): 
       allowedOrigins: config.webOrigins,
     });
 
+  const activeLlm =
+    llm ??
+    createLlmClient({
+      provider: config.llmProvider ?? "gemini",
+      apiKey: config.llmApiKey ?? "",
+      model: config.llmModel,
+      timeoutMs: config.llmTimeoutMs,
+    });
+
+  const commentaryService = new CommentaryService(pool, activeLlm, activeWsHub);
+  const askService = new AskService(pool, activeLlm);
+  const chatService = new ChatService(pool, activeLlm, activeWsHub);
   const predictionsService = new PredictionsService(pool);
 
   const activeSimulator = simulator ?? new MatchSimulator(pool);
   activeSimulator.onBallCommitted(async (delivery) => {
     activeWsHub.broadcastBall(delivery.ball);
+    commentaryService.scheduleForBall(delivery.ball);
     await predictionsService.settleAfterDelivery(delivery);
   });
 
@@ -76,6 +97,8 @@ export function createApp({ pool, config, simulator, wsHub }: AppDependencies): 
   app.use("/api/auth", createAuthRouter(authService, authMiddleware));
   app.use("/api/matches", createMatchesRouter(pool, authMiddleware, activeSimulator));
   app.use("/api/matches", createPredictionsRouter(predictionsService, authMiddleware));
+  app.use("/api/matches", createChatRouter(chatService, authMiddleware));
+  app.use("/api/matches", createAskRouter(askService));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

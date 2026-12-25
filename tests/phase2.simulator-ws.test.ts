@@ -9,10 +9,11 @@ import {
 import { MatchSimulator } from "../server/src/modules/simulator/simulator.js";
 import { startTestServer, type TestContext } from "./helpers/testServer.js";
 
-function waitForMessages<T>(
+function waitForMessages<T extends { type?: string }>(
   ws: WebSocket,
   count: number,
-  timeoutMs = 5000
+  timeoutMs = 5000,
+  typeFilter?: string
 ): Promise<T[]> {
   return new Promise((resolve, reject) => {
     const received: T[] = [];
@@ -22,7 +23,11 @@ function waitForMessages<T>(
     }, timeoutMs);
 
     const onMessage = (raw: WebSocket.RawData) => {
-      received.push(JSON.parse(raw.toString()) as T);
+      const parsed = JSON.parse(raw.toString()) as T;
+      if (typeFilter && parsed.type !== typeFilter) {
+        return;
+      }
+      received.push(parsed);
       if (received.length >= count) {
         clearTimeout(timer);
         ws.off("message", onMessage);
@@ -243,7 +248,7 @@ describe("Phase 2: Simulator, Matches/Balls API & WebSocket", () => {
 
   it("WS replays missed balls since=<seq> and streams live balls with increasing integer seq", async () => {
     const ws = new WebSocket(`${ctx.wsUrl}?matchId=demo&since=1`);
-    const initialPromise = waitForMessages<{ type: string; seq: number }>(ws, 2);
+    const initialPromise = waitForMessages<{ type: string; seq: number }>(ws, 2, 5000, "ball");
 
     const initial = await initialPromise;
     expect(initial.map((m) => [m.type, m.seq])).toEqual([
@@ -251,7 +256,7 @@ describe("Phase 2: Simulator, Matches/Balls API & WebSocket", () => {
       ["ball", 3],
     ]);
 
-    const livePromise = waitForMessages<{ type: string; seq: number }>(ws, 2);
+    const livePromise = waitForMessages<{ type: string; seq: number }>(ws, 2, 5000, "ball");
     await ctx.simulator.bowlDelivery("demo");
     await ctx.simulator.bowlDelivery("demo");
 
