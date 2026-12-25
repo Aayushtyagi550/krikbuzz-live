@@ -5,16 +5,23 @@ import { createApp } from "../../server/src/app.js";
 import { runMigrations } from "../../server/src/db/migrate.js";
 import { createPool } from "../../server/src/db/pool.js";
 import { seedDatabase } from "../../server/src/db/seed.js";
+import { MatchSimulator, type MatchSimulatorOptions } from "../../server/src/modules/simulator/simulator.js";
+import type { WsHub } from "../../server/src/modules/ws/ws.hub.js";
 
 export interface TestContext {
   baseUrl: string;
+  wsUrl: string;
   pool: Pool;
+  simulator: MatchSimulator;
+  wsHub: WsHub;
   adminEmail: string;
   adminPassword: string;
   close: () => Promise<void>;
 }
 
-export async function startTestServer(): Promise<TestContext> {
+export async function startTestServer(
+  simulatorOptions: MatchSimulatorOptions = {}
+): Promise<TestContext> {
   const databaseUrl = process.env.TEST_DATABASE_URL;
   if (!databaseUrl) {
     throw new Error("TEST_DATABASE_URL is not configured");
@@ -34,29 +41,39 @@ export async function startTestServer(): Promise<TestContext> {
     adminName: "Match Admin",
   });
 
-  const app = createApp({
+  const simulator = new MatchSimulator(pool, simulatorOptions);
+  const { app, wsHub } = createApp({
     pool,
     config: {
       webOrigins: ["http://localhost:3000"],
       jwtSecret: "test-jwt-secret-value-for-suite",
       jwtExpiresIn: "1d",
     },
+    simulator,
   });
 
   const server = http.createServer(app);
+  wsHub.attach(server);
+
   await new Promise<void>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve());
   });
 
   const address = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${address.port}`;
+  const wsUrl = `ws://127.0.0.1:${address.port}/ws`;
 
   return {
     baseUrl,
+    wsUrl,
     pool,
+    simulator,
+    wsHub,
     adminEmail,
     adminPassword,
     close: async () => {
+      simulator.stop();
+      await wsHub.close();
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });

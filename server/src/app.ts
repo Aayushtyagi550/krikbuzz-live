@@ -8,13 +8,23 @@ import { errorHandler } from "./middleware/errorHandler.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
 import { createMatchesRouter } from "./modules/matches/matches.routes.js";
+import { MatchSimulator } from "./modules/simulator/simulator.js";
+import { WsHub } from "./modules/ws/ws.hub.js";
 
 export interface AppDependencies {
   pool: Pool;
   config: Pick<AppConfig, "webOrigins" | "jwtSecret" | "jwtExpiresIn">;
+  simulator?: MatchSimulator;
+  wsHub?: WsHub;
 }
 
-export function createApp({ pool, config }: AppDependencies): Express {
+export interface CreatedApp {
+  app: Express;
+  simulator: MatchSimulator;
+  wsHub: WsHub;
+}
+
+export function createApp({ pool, config, simulator, wsHub }: AppDependencies): CreatedApp {
   const app = express();
 
   const allowedOrigins = new Set(config.webOrigins);
@@ -44,11 +54,22 @@ export function createApp({ pool, config }: AppDependencies): Express {
     res.status(200).json({ status: "ok" });
   });
 
+  const activeWsHub =
+    wsHub ??
+    new WsHub(pool, {
+      allowedOrigins: config.webOrigins,
+    });
+
+  const activeSimulator = simulator ?? new MatchSimulator(pool);
+  activeSimulator.onBallCommitted((delivery) => {
+    activeWsHub.broadcastBall(delivery.ball);
+  });
+
   const authService = new AuthService(pool, config.jwtSecret, config.jwtExpiresIn);
   const authMiddleware = createAuthMiddleware(authService);
 
   app.use("/api/auth", createAuthRouter(authService, authMiddleware));
-  app.use("/api/matches", createMatchesRouter(pool, authMiddleware));
+  app.use("/api/matches", createMatchesRouter(pool, authMiddleware, activeSimulator));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });
@@ -56,5 +77,9 @@ export function createApp({ pool, config }: AppDependencies): Express {
 
   app.use(errorHandler);
 
-  return app;
+  return {
+    app,
+    simulator: activeSimulator,
+    wsHub: activeWsHub,
+  };
 }
