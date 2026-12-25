@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { computeReconnectDelayMs, mergeBallsWithGapCheck } from "@/lib/ballStream";
 import type { BallRecord, BallWsMessage, MatchInfo, MatchScoreSummary } from "@/lib/types";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").replace(/\/+$/, "");
@@ -62,15 +63,11 @@ export default function LiveMatchClient() {
   const mergeBalls = useCallback((incoming: BallRecord[]) => {
     if (incoming.length === 0) return;
     setBalls((prev) => {
-      const bySeq = new Map<number, BallRecord>();
-      for (const b of prev) bySeq.set(b.seq, b);
-      for (const b of incoming) bySeq.set(b.seq, b);
-      const merged = Array.from(bySeq.values()).sort((a, b) => b.seq - a.seq);
-      const maxSeq = merged[0]?.seq ?? 0;
-      if (maxSeq > lastSeqRef.current) {
-        lastSeqRef.current = maxSeq;
+      const merged = mergeBallsWithGapCheck(prev, incoming, 60);
+      if (merged.lastContiguousSeq > lastSeqRef.current) {
+        lastSeqRef.current = merged.lastContiguousSeq;
       }
-      return merged.slice(0, 60);
+      return merged.balls;
     });
   }, []);
 
@@ -142,9 +139,7 @@ export default function LiveMatchClient() {
         setConnState("reconnecting");
         const attempt = reconnectAttemptRef.current;
         reconnectAttemptRef.current = Math.min(attempt + 1, 6);
-        const baseDelay = Math.min(1000 * 2 ** attempt, 15_000);
-        const jitter = Math.floor(Math.random() * 500);
-        reconnectTimerRef.current = setTimeout(connect, baseDelay + jitter);
+        reconnectTimerRef.current = setTimeout(connect, computeReconnectDelayMs(attempt));
       };
     };
 
