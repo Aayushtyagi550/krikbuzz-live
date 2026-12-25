@@ -47,6 +47,27 @@ const QUICK_QUESTIONS = [
   "Who will win this match?",
 ];
 
+const BUCKET_META: Record<"0-5" | "6-10" | "11+", string> = {
+  "0-5": "Tight Over",
+  "6-10": "Steady Over",
+  "11+": "Big Over",
+};
+
+function getBatterAvatar(team: string | undefined): string {
+  return team === "AUS" ? "/images/player-aus-bat.jpg" : "/images/player-ind-bat.jpg";
+}
+
+function getBowlerAvatar(team: string | undefined): string {
+  return team === "AUS" ? "/images/player-aus-bowl.jpg" : "/images/player-ind-bowl.jpg";
+}
+
+function getFeedItemClass(ball: BallRecord): string {
+  if (ball.wicket) return "feed-item feed-wicket";
+  if (ball.runs_bat === 6) return "feed-item feed-six";
+  if (ball.runs_bat === 4) return "feed-item feed-four";
+  return "feed-item";
+}
+
 function formatBallBadge(ball: BallRecord): { label: string; tone: string } {
   if (ball.wicket) return { label: "W", tone: "badge-wicket" };
   if (ball.extra_type === "wide") return { label: "WD", tone: "badge-extra" };
@@ -617,44 +638,56 @@ export default function LiveMatchClient() {
 
   const current = score?.current;
   const recentBalls = balls.slice(0, 12).reverse();
+  const latestBall = balls[0] ?? null;
+
+  const activeBatterName = latestBall?.batter ?? current?.batters.find((b) => !b.out)?.name ?? null;
+  const activeBatter = current?.batters.find((b) => b.name === activeBatterName) ?? null;
+
+  const activeBowlerName = latestBall?.bowler ?? current?.bowlers[current.bowlers.length - 1]?.name ?? null;
+  const activeBowler = current?.bowlers.find((b) => b.name === activeBowlerName) ?? null;
 
   return (
-    <div className="page-shell">
+    <>
       <a href="#main-panel" className="skip-link">
         Skip to match content
       </a>
 
-      <header className="top-bar">
-        <div>
-          <h1 className="brand-title">Krikbuzz Live</h1>
-          <p className="brand-subtitle">{match?.title ?? "IND vs AUS · T20 Demo"}</p>
-        </div>
+      <header className="brand-header">
+        <div className="brand-header-inner">
+          <div className="brand-lockup">
+            <img src="/icon.svg" alt="" className="brand-logo" width={36} height={36} />
+            <div>
+              <h1 className="brand-title">Krikbuzz Live</h1>
+              <p className="brand-subtitle">{match?.title ?? "IND vs AUS · T20 Live Match Centre"}</p>
+            </div>
+          </div>
 
-        <div className="top-actions">
-          <span className={`conn-pill conn-${connState}`} role="status">
-            <span className="conn-dot" aria-hidden="true" />
-            {connState === "live"
-              ? "Live"
-              : connState === "connecting"
-                ? "Connecting"
-                : connState === "reconnecting"
-                  ? "Reconnecting"
-                  : "Offline"}
-          </span>
+          <div className="top-actions">
+            <span className={`conn-pill conn-${connState}`} role="status">
+              <span className="conn-dot" aria-hidden="true" />
+              {connState === "live"
+                ? "Live"
+                : connState === "connecting"
+                  ? "Connecting"
+                  : connState === "reconnecting"
+                    ? "Syncing"
+                    : "Offline"}
+            </span>
 
-          {user ? (
-            <button type="button" className="ghost-btn" onClick={handleLogout}>
-              {user.name} ({user.role}) · Sign out
-            </button>
-          ) : (
-            <button type="button" className="primary-btn compact-btn" onClick={() => setShowAuth(true)}>
-              Sign in
-            </button>
-          )}
+            {user ? (
+              <button type="button" className="header-btn header-btn-outline" onClick={handleLogout}>
+                {user.name} · Sign out
+              </button>
+            ) : (
+              <button type="button" className="header-btn" onClick={() => setShowAuth(true)}>
+                Sign in
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
-      <section className="scorecard" aria-live="polite" aria-label="Live scoreboard">
+      <div className="page-shell">
         {(isOffline || (connState !== "live" && lastUpdated)) && (
           <div className="offline-banner" role="status">
             {isOffline
@@ -663,474 +696,604 @@ export default function LiveMatchClient() {
             Last updated: {formatLastUpdated(lastUpdated)}
           </div>
         )}
-        {loading ? (
-          <p className="muted-text">Loading match scoreboard…</p>
-        ) : errorText && !current ? (
-          <p className="error-text">{errorText}</p>
-        ) : current ? (
-          <>
-            <div className="score-main-row">
-              <div>
-                <div className="team-tag">
-                  {current.battingTeam} · Innings {current.innings}
-                </div>
-                <div className="score-figure">
-                  {current.runs}/{current.wickets}
-                  <span className="overs-figure"> ({current.overs} ov)</span>
-                </div>
+
+        <section className="scorecard" aria-live="polite" aria-label="Live scoreboard">
+          <div className="score-hero">
+            <div className="match-strip">
+              <div className="versus-row">
+                <span className="team-badge team-ind">{match?.team_a ?? "IND"}</span>
+                <span className="vs-text">VS</span>
+                <span className="team-badge team-aus">{match?.team_b ?? "AUS"}</span>
               </div>
-              <div className="score-meta">
-                <div className="rr-value">RR {current.runRate.toFixed(2)}</div>
-                <div className="cycle-tag">
-                  Cycle {score?.cycle ?? 1} · Seq {score?.lastSeq ?? 0}
-                </div>
-              </div>
+              <span className="format-pill">
+                T20 Demo · Innings {current?.innings ?? 1}
+              </span>
             </div>
 
-            {current.target !== null && (
-              <p className="target-line">
-                Target {current.target} · Need {Math.max(0, current.target - current.runs)} off{" "}
-                {Math.max(0, 120 - current.legalBalls)} balls
-              </p>
-            )}
+            {loading ? (
+              <p style={{ margin: 0, opacity: 0.9 }}>Loading live scoreboard…</p>
+            ) : errorText && !current ? (
+              <p style={{ margin: 0, color: "#fef2f2", fontWeight: 600 }}>{errorText}</p>
+            ) : current ? (
+              <>
+                <div className="score-main-row">
+                  <div>
+                    <div className="team-tag">{current.battingTeam} Batting</div>
+                    <div className="score-figure">
+                      {current.runs}/{current.wickets}
+                      <span className="overs-figure">({current.overs} ov)</span>
+                    </div>
+                  </div>
+                  <div className="score-meta">
+                    <span className="rr-chip">CRR {current.runRate.toFixed(2)}</span>
+                    <div className="cycle-tag">
+                      Cycle {score?.cycle ?? 1} · Seq #{score?.lastSeq ?? 0}
+                    </div>
+                  </div>
+                </div>
 
-            {score?.resultText && <p className="result-banner">{score.resultText}</p>}
+                {current.target !== null && (
+                  <p className="target-line">
+                    Target {current.target} · Need {Math.max(0, current.target - current.runs)} off{" "}
+                    {Math.max(0, 120 - current.legalBalls)} balls
+                  </p>
+                )}
 
-            {lastUpdated && (
-              <p className="cycle-tag" style={{ marginTop: "0.5rem" }}>
-                Last updated: {formatLastUpdated(lastUpdated)}
-              </p>
-            )}
-
-            {recentBalls.length > 0 && (
-              <div className="strip-row" aria-label="Recent deliveries">
-                {recentBalls.map((ball) => {
-                  const badge = formatBallBadge(ball);
-                  return (
-                    <span
-                      key={ball.seq}
-                      className={`ball-chip ${badge.tone}`}
-                      title={`Seq #${ball.seq}`}
-                    >
-                      {badge.label}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-
-            {user?.role === "admin" && (
-              <div className="admin-bar">
-                <button
-                  type="button"
-                  className="ghost-btn"
-                  onClick={handleSimulateBall}
-                  disabled={simulating}
-                >
-                  {simulating ? "Bowling…" : "Admin: Bowl 1 Ball"}
-                </button>
-                {simStatus && <span className="muted-text">{simStatus}</span>}
-              </div>
-            )}
-          </>
-        ) : (
-          <p className="muted-text">Waiting for first delivery…</p>
-        )}
-      </section>
-
-      <nav className="tab-bar" role="tablist" aria-label="Match centre views">
-        {TABS.map((tab, index) => (
-          <button
-            key={tab.id}
-            ref={(el) => {
-              tabRefs.current[tab.id] = el;
-            }}
-            id={`tab-${tab.id}`}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            aria-controls={`panel-${tab.id}`}
-            tabIndex={activeTab === tab.id ? 0 : -1}
-            className={`tab-btn ${activeTab === tab.id ? "active" : ""}`}
-            onClick={() => setActiveTab(tab.id)}
-            onKeyDown={(e) => handleTabKeyDown(e, index)}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </nav>
-
-      <main id="main-panel">
-        {activeTab === "feed" && (
-          <section
-            id="panel-feed"
-            role="tabpanel"
-            aria-labelledby="tab-feed"
-            className="panel-card"
-          >
-            <h2 className="section-heading">Ball-by-Ball Feed</h2>
-            {balls.length === 0 ? (
-              <p className="muted-text">
-                {loading
-                  ? "Fetching deliveries…"
-                  : "No deliveries bowled yet. Waiting for live stream…"}
-              </p>
+                {score?.resultText && <p className="result-banner">{score.resultText}</p>}
+              </>
             ) : (
-              <ul className="feed-list">
-                {balls.map((ball) => {
-                  const badge = formatBallBadge(ball);
-                  return (
-                    <li key={ball.seq} className="feed-item">
-                      <div className="feed-left">
-                        <span className="over-stamp">{formatOverLabel(ball)}</span>
-                        <span className={`ball-chip ${badge.tone}`}>{badge.label}</span>
-                      </div>
-                      <div className="feed-body">
-                        <p className="feed-matchup">
-                          <span>
-                            {ball.bowler} to {ball.batter}
-                          </span>
-                          <span className="seq-tag">#{ball.seq}</span>
-                        </p>
-                        <p className="feed-commentary">{ball.commentary}</p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+              <p style={{ margin: 0, opacity: 0.9 }}>Waiting for first delivery…</p>
             )}
-          </section>
-        )}
+          </div>
 
-        {activeTab === "predict" && (
-          <section
-            id="panel-predict"
-            role="tabpanel"
-            aria-labelledby="tab-predict"
-            className="panel-card"
-          >
-            <h2 className="section-heading">Predict the Next Over</h2>
-            <p className="helper-text">
-              Exact bucket = 10 pts · Neighbouring bucket = 3 pts · Locks on the first ball of the over.
-            </p>
-
-            <form onSubmit={handlePredictSubmit} className="stack-form">
-              <div className="form-row">
-                <div className="field-group">
-                  <label htmlFor="pred-innings">Innings</label>
-                  <select
-                    id="pred-innings"
-                    value={predInnings}
-                    onChange={(e) => setPredInnings(Number(e.target.value) as 1 | 2)}
-                  >
-                    <option value={1}>Innings 1 ({score?.innings1.battingTeam ?? "IND"})</option>
-                    <option value={2}>Innings 2 ({score?.innings1.bowlingTeam ?? "AUS"})</option>
-                  </select>
+          {current && (
+            <div className="score-body">
+              <div className="crease-grid">
+                <div className="player-spotlight">
+                  <img
+                    src={getBatterAvatar(current.battingTeam)}
+                    alt={`${activeBatter?.name ?? "Batter"} portrait`}
+                    className="player-avatar"
+                    width={52}
+                    height={52}
+                  />
+                  <div className="player-meta">
+                    <div className="player-role">On Strike · {current.battingTeam}</div>
+                    <p className="player-name">{activeBatter?.name ?? "Waiting…"}</p>
+                    <p className="player-stat">
+                      {activeBatter ? (
+                        <>
+                          <strong>{activeBatter.runs}</strong> ({activeBatter.balls}) ·{" "}
+                          {activeBatter.fours}×4 {activeBatter.sixes}×6 · SR{" "}
+                          {activeBatter.strikeRate.toFixed(1)}
+                        </>
+                      ) : (
+                        "0 (0) · Ready at crease"
+                      )}
+                    </p>
+                  </div>
                 </div>
 
-                <div className="field-group">
-                  <label htmlFor="pred-over">Over (1–20)</label>
-                  <input
-                    id="pred-over"
-                    type="number"
-                    min={1}
-                    max={20}
-                    required
-                    value={predOver}
-                    onChange={(e) => setPredOver(Number(e.target.value))}
+                <div className="player-spotlight bowler-card">
+                  <img
+                    src={getBowlerAvatar(current.bowlingTeam)}
+                    alt={`${activeBowler?.name ?? "Bowler"} portrait`}
+                    className="player-avatar"
+                    width={52}
+                    height={52}
                   />
+                  <div className="player-meta">
+                    <div className="player-role">Bowling · {current.bowlingTeam}</div>
+                    <p className="player-name">{activeBowler?.name ?? "Waiting…"}</p>
+                    <p className="player-stat">
+                      {activeBowler ? (
+                        <>
+                          <strong>
+                            {activeBowler.wickets}/{activeBowler.runsConceded}
+                          </strong>{" "}
+                          ({activeBowler.overs} ov) · Econ {activeBowler.economy.toFixed(2)}
+                        </>
+                      ) : (
+                        "0/0 (0.0 ov) · Marking run-up"
+                      )}
+                    </p>
+                  </div>
                 </div>
               </div>
 
-              <fieldset className="bucket-group">
-                <legend>Runs in Over {predOver}</legend>
-                <div className="bucket-grid">
-                  {(["0-5", "6-10", "11+"] as const).map((bucket) => (
-                    <button
-                      key={bucket}
-                      type="button"
-                      className={`bucket-btn ${predBucket === bucket ? "active" : ""}`}
-                      aria-pressed={predBucket === bucket}
-                      onClick={() => setPredBucket(bucket)}
-                    >
-                      {bucket}
-                    </button>
-                  ))}
+              <div className="over-ticker-wrap">
+                <div className="over-ticker-left">
+                  <span className="ticker-label">Recent</span>
+                  {recentBalls.length > 0 ? (
+                    <div className="strip-row" aria-label="Recent deliveries">
+                      {recentBalls.map((ball) => {
+                        const badge = formatBallBadge(ball);
+                        return (
+                          <span
+                            key={ball.seq}
+                            className={`ball-chip ${badge.tone}`}
+                            title={`Seq #${ball.seq}`}
+                          >
+                            {badge.label}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <span className="muted-text">No balls yet</span>
+                  )}
                 </div>
-              </fieldset>
 
-              {predError && (
-                <p className="inline-error" role="alert">
-                  {predError}
-                </p>
+                {lastUpdated && (
+                  <span className="sync-stamp">Updated {formatLastUpdated(lastUpdated)}</span>
+                )}
+              </div>
+
+              {user?.role === "admin" && (
+                <div className="admin-bar">
+                  <button
+                    type="button"
+                    className="ghost-btn drs-btn"
+                    onClick={handleSimulateBall}
+                    disabled={simulating}
+                  >
+                    {simulating ? "Bowling…" : "Admin: Bowl 1 Ball"}
+                  </button>
+                  {simStatus && <span className="muted-text">{simStatus}</span>}
+                </div>
               )}
-              {predStatus && (
-                <p className="inline-success" role="status">
-                  {predStatus}
+            </div>
+          )}
+        </section>
+
+        <nav className="tab-bar" role="tablist" aria-label="Match centre views">
+          {TABS.map((tab, index) => (
+            <button
+              key={tab.id}
+              ref={(el) => {
+                tabRefs.current[tab.id] = el;
+              }}
+              id={`tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              aria-controls={`panel-${tab.id}`}
+              tabIndex={activeTab === tab.id ? 0 : -1}
+              className={`tab-btn ${activeTab === tab.id ? "active" : ""}`}
+              onClick={() => setActiveTab(tab.id)}
+              onKeyDown={(e) => handleTabKeyDown(e, index)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+
+        <main id="main-panel">
+          {activeTab === "feed" && (
+            <section
+              id="panel-feed"
+              role="tabpanel"
+              aria-labelledby="tab-feed"
+              className="panel-card"
+            >
+              <h2 className="section-heading">
+                <span className="heading-accent" aria-hidden="true" />
+                Ball-by-Ball Commentary
+              </h2>
+              <p className="helper-text">
+                Real-time deliveries with live replay protection and async commentary.
+              </p>
+
+              {balls.length === 0 ? (
+                <p className="muted-text">
+                  {loading
+                    ? "Fetching deliveries…"
+                    : "No deliveries bowled yet. Waiting for live stream…"}
                 </p>
-              )}
-
-              <button type="submit" className="primary-btn">
-                {user ? "Lock Prediction" : "Sign in to Predict"}
-              </button>
-            </form>
-
-            <div className="sub-section">
-              <h3 className="sub-heading">Your Picks (Cycle {score?.cycle ?? 1})</h3>
-              {!user ? (
-                <p className="muted-text">Sign in to track your predictions and points.</p>
-              ) : predLoading ? (
-                <p className="muted-text">Loading picks…</p>
-              ) : myPredictions.length === 0 ? (
-                <p className="muted-text">No predictions placed in this cycle yet.</p>
               ) : (
-                <ul className="simple-list">
-                  {myPredictions.map((p) => (
-                    <li key={p.id} className="simple-row">
-                      <span>
-                        Inn {p.innings} · Over {p.over} · <strong>{p.bucket}</strong>
+                <ul className="feed-list">
+                  {balls.map((ball) => {
+                    const badge = formatBallBadge(ball);
+                    const battingTeam =
+                      ball.innings === 1 ? match?.team_a ?? "IND" : match?.team_b ?? "AUS";
+                    return (
+                      <li key={ball.seq} className={getFeedItemClass(ball)}>
+                        <div className="feed-left">
+                          <span className="over-stamp">{formatOverLabel(ball)}</span>
+                          <span className={`ball-chip ${badge.tone}`}>{badge.label}</span>
+                        </div>
+                        <div className="feed-body">
+                          <p className="feed-matchup">
+                            <span className="matchup-with-avatar">
+                              <img
+                                src={getBatterAvatar(battingTeam)}
+                                alt=""
+                                className="mini-avatar"
+                                width={24}
+                                height={24}
+                              />
+                              <span>
+                                {ball.bowler} to {ball.batter}
+                              </span>
+                            </span>
+                            <span className="seq-tag">#{ball.seq}</span>
+                          </p>
+                          <p className="feed-commentary">{ball.commentary}</p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+
+          {activeTab === "predict" && (
+            <section
+              id="panel-predict"
+              role="tabpanel"
+              aria-labelledby="tab-predict"
+              className="panel-card"
+            >
+              <h2 className="section-heading">
+                <span className="heading-accent" aria-hidden="true" />
+                Predict the Next Over
+              </h2>
+              <p className="helper-text">
+                Exact bucket = 10 pts · Neighbouring bucket = 3 pts · Locks on the first delivery of the over.
+              </p>
+
+              <form onSubmit={handlePredictSubmit} className="stack-form">
+                <div className="form-row">
+                  <div className="field-group">
+                    <label htmlFor="pred-innings">Innings</label>
+                    <select
+                      id="pred-innings"
+                      value={predInnings}
+                      onChange={(e) => setPredInnings(Number(e.target.value) as 1 | 2)}
+                    >
+                      <option value={1}>Innings 1 ({score?.innings1.battingTeam ?? "IND"})</option>
+                      <option value={2}>Innings 2 ({score?.innings1.bowlingTeam ?? "AUS"})</option>
+                    </select>
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="pred-over">Over (1–20)</label>
+                    <input
+                      id="pred-over"
+                      type="number"
+                      min={1}
+                      max={20}
+                      required
+                      value={predOver}
+                      onChange={(e) => setPredOver(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+
+                <fieldset className="bucket-group">
+                  <legend>Runs in Over {predOver}</legend>
+                  <div className="bucket-grid">
+                    {(["0-5", "6-10", "11+"] as const).map((bucket) => (
+                      <button
+                        key={bucket}
+                        type="button"
+                        className={`bucket-btn ${predBucket === bucket ? "active" : ""}`}
+                        aria-pressed={predBucket === bucket}
+                        onClick={() => setPredBucket(bucket)}
+                      >
+                        {bucket}
+                        <span>{BUCKET_META[bucket]}</span>
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+
+                {predError && (
+                  <p className="inline-error" role="alert">
+                    {predError}
+                  </p>
+                )}
+                {predStatus && (
+                  <p className="inline-success" role="status">
+                    {predStatus}
+                  </p>
+                )}
+
+                <button type="submit" className="primary-btn">
+                  {user ? "Lock Prediction" : "Sign in to Predict"}
+                </button>
+              </form>
+
+              <div className="sub-section">
+                <h3 className="sub-heading">Your Picks (Cycle {score?.cycle ?? 1})</h3>
+                {!user ? (
+                  <p className="muted-text">Sign in to track your predictions and points.</p>
+                ) : predLoading ? (
+                  <p className="muted-text">Loading picks…</p>
+                ) : myPredictions.length === 0 ? (
+                  <p className="muted-text">No predictions placed in this cycle yet.</p>
+                ) : (
+                  <ul className="simple-list">
+                    {myPredictions.map((p) => (
+                      <li key={p.id} className="simple-row">
+                        <span>
+                          Inn {p.innings} · Over {p.over} · <strong>{p.bucket}</strong>
+                        </span>
+                        <span className={`status-pill status-${p.status}`}>
+                          {p.status === "scored"
+                            ? `${p.points ?? 0} pts`
+                            : p.status === "void"
+                              ? "Void"
+                              : "Pending"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+          )}
+
+          {activeTab === "chat" && (
+            <section
+              id="panel-chat"
+              role="tabpanel"
+              aria-labelledby="tab-chat"
+              className="panel-card"
+            >
+              <h2 className="section-heading">
+                <span className="heading-accent" aria-hidden="true" />
+                Live Fan Chat
+              </h2>
+              <p className="helper-text">
+                Moderated in real time · Max 5 messages per 10 seconds per fan.
+              </p>
+
+              {chatLoading && chatMessages.length === 0 ? (
+                <p className="muted-text">Loading messages…</p>
+              ) : chatMessages.length === 0 ? (
+                <p className="muted-text">No chat messages yet. Start the stadium banter!</p>
+              ) : (
+                <ul className="chat-list" aria-live="polite">
+                  {chatMessages.map((msg) => (
+                    <li key={msg.id} className="chat-item">
+                      <span className="chat-initial" aria-hidden="true">
+                        {msg.user_name.slice(0, 1).toUpperCase()}
                       </span>
-                      <span className={`status-pill status-${p.status}`}>
-                        {p.status === "scored"
-                          ? `${p.points ?? 0} pts`
-                          : p.status === "void"
-                            ? "Void"
-                            : "Pending"}
-                      </span>
+                      <div>
+                        <span className="chat-author">{msg.user_name}</span>
+                        <span>{msg.text}</span>
+                      </div>
                     </li>
                   ))}
                 </ul>
               )}
-            </div>
-          </section>
-        )}
 
-        {activeTab === "chat" && (
-          <section
-            id="panel-chat"
-            role="tabpanel"
-            aria-labelledby="tab-chat"
-            className="panel-card"
-          >
-            <h2 className="section-heading">Fan Chat</h2>
-            <p className="helper-text">Moderated live · Max 5 messages per 10 seconds.</p>
-
-            {chatLoading && chatMessages.length === 0 ? (
-              <p className="muted-text">Loading messages…</p>
-            ) : chatMessages.length === 0 ? (
-              <p className="muted-text">No chat messages yet. Say hello!</p>
-            ) : (
-              <ul className="chat-list" aria-live="polite">
-                {chatMessages.map((msg) => (
-                  <li key={msg.id} className="chat-item">
-                    <span className="chat-author">{msg.user_name}</span>
-                    <span className="chat-text">{msg.text}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <form onSubmit={handleChatSubmit} className="inline-form">
-              <label htmlFor="chat-input" className="sr-only">
-                Chat message
-              </label>
-              <input
-                id="chat-input"
-                type="text"
-                maxLength={400}
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder={user ? "Share your reaction…" : "Sign in to chat…"}
-              />
-              <button type="submit" className="primary-btn compact-btn" disabled={chatSending}>
-                {chatSending ? "Sending…" : "Send"}
-              </button>
-            </form>
-
-            {chatError && (
-              <p className="inline-error" role="alert">
-                {chatError}
-              </p>
-            )}
-          </section>
-        )}
-
-        {activeTab === "ask" && (
-          <section
-            id="panel-ask"
-            role="tabpanel"
-            aria-labelledby="tab-ask"
-            className="panel-card"
-          >
-            <h2 className="section-heading">Ask the Match &amp; DRS</h2>
-            <p className="helper-text">
-              Stats are computed strictly from stored balls in the current cycle. Predictions and opinions are refused.
-              {drsRemaining !== null ? ` DRS reviews left this innings: ${drsRemaining}/2.` : ""}
-            </p>
-
-            {user?.role === "admin" && (
-              <div style={{ marginBottom: "0.65rem" }}>
-                <button type="button" className="ghost-btn" onClick={() => void handleCreateDemoWrongClaim()}>
-                  Admin Test Mode: Create Wrong Claim (Demo)
+              <form onSubmit={handleChatSubmit} className="inline-form">
+                <label htmlFor="chat-input" className="sr-only">
+                  Chat message
+                </label>
+                <input
+                  id="chat-input"
+                  type="text"
+                  maxLength={400}
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  placeholder={user ? "Share your reaction…" : "Sign in to chat…"}
+                />
+                <button type="submit" className="primary-btn compact-btn" disabled={chatSending}>
+                  {chatSending ? "Sending…" : "Send"}
                 </button>
-              </div>
-            )}
+              </form>
 
-            <div className="chip-row">
-              {QUICK_QUESTIONS.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  className="prompt-chip"
-                  disabled={askLoading}
-                  onClick={() => void submitQuestion(q)}
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
+              {chatError && (
+                <p className="inline-error" role="alert">
+                  {chatError}
+                </p>
+              )}
+            </section>
+          )}
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submitQuestion(askInput);
-              }}
-              className="inline-form"
+          {activeTab === "ask" && (
+            <section
+              id="panel-ask"
+              role="tabpanel"
+              aria-labelledby="tab-ask"
+              className="panel-card"
             >
-              <label htmlFor="ask-input" className="sr-only">
-                Ask a match question
-              </label>
-              <input
-                id="ask-input"
-                type="text"
-                maxLength={300}
-                value={askInput}
-                onChange={(e) => setAskInput(e.target.value)}
-                placeholder="Ask about score, player stats, run rate, or last over…"
-              />
-              <button type="submit" className="primary-btn compact-btn" disabled={askLoading}>
-                {askLoading ? "Checking…" : "Ask"}
-              </button>
-            </form>
-
-            {askError && (
-              <p className="inline-error" role="alert">
-                {askError}
+              <h2 className="section-heading">
+                <span className="heading-accent" aria-hidden="true" />
+                Ask the Match &amp; DRS
+              </h2>
+              <p className="helper-text">
+                Every stat is computed directly from stored balls in the current cycle. Predictions and opinions are refused.
+                {drsRemaining !== null ? ` DRS reviews remaining: ${drsRemaining}/2.` : ""}
               </p>
-            )}
-            {drsError && (
-              <p className="inline-error" role="alert">
-                {drsError}
-              </p>
-            )}
 
-            {askHistory.length === 0 ? (
-              <p className="muted-text" style={{ marginTop: "0.9rem" }}>
-                Try asking a question above to see verified stats and challenge any claim with DRS.
-              </p>
-            ) : (
-              <ul className="ask-list">
-                {askHistory.map((item, idx) => {
-                  const claimId = item.response.claimId;
-                  const verdict = claimId ? drsResults[claimId] : undefined;
-                  return (
-                    <li key={`${claimId ?? "refusal"}-${idx}`} className="ask-card">
-                      <p className="ask-q">{item.question}</p>
-                      <p className="ask-a">{item.response.answer}</p>
-                      {claimId && (
-                        <div className="ask-meta">
-                          <span>
-                            Claim <code>{claimId.slice(0, 8)}</code> · Balls:{" "}
-                            {item.response.ball_seqs.length}
-                          </span>
-                          <button
-                            type="button"
-                            className="ghost-btn"
-                            disabled={drsLoadingId === claimId}
-                            onClick={() => void handleChallengeClaim(claimId)}
-                          >
-                            {drsLoadingId === claimId ? "Reviewing…" : "Challenge (DRS)"}
-                          </button>
-                        </div>
-                      )}
-                      {verdict && (
-                        <div className={`drs-box drs-${verdict.verdict}`} role="status">
-                          <strong>
-                            {verdict.verdict === "upheld"
-                              ? "DRS UPHELD (claim verified — review used)"
-                              : "DRS OVERTURNED (claim wrong — review retained!)"}
-                          </strong>
-                          <p className="drs-detail">
-                            Claimed: <code>{verdict.originalValue}</code> · Recomputed:{" "}
-                            <code>{verdict.recomputedValue}</code>
-                          </p>
-                          <p className="drs-detail">
-                            Supporting balls ({verdict.supportingBalls.length}):{" "}
-                            {verdict.supportingBalls
-                              .map((b) => `#${b.seq} (${b.runs_bat + b.extras}${b.wicket ? "W" : ""})`)
-                              .join(", ")}
-                          </p>
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-        )}
+              {user?.role === "admin" && (
+                <div style={{ marginBottom: "0.7rem" }}>
+                  <button
+                    type="button"
+                    className="ghost-btn drs-btn"
+                    onClick={() => void handleCreateDemoWrongClaim()}
+                  >
+                    Admin Test Mode: Create Wrong Claim (Demo)
+                  </button>
+                </div>
+              )}
 
-        {activeTab === "leaderboard" && (
-          <section
-            id="panel-leaderboard"
-            role="tabpanel"
-            aria-labelledby="tab-leaderboard"
-            className="panel-card"
-          >
-            <div className="section-row">
-              <h2 className="section-heading">Leaderboard</h2>
-              <button type="button" className="ghost-btn" onClick={() => void loadLeaderboard()}>
-                Refresh
-              </button>
-            </div>
-
-            {lbLoading && leaderboard.length === 0 ? (
-              <p className="muted-text">Loading rankings…</p>
-            ) : lbError ? (
-              <p className="error-text" role="alert">
-                {lbError}
-              </p>
-            ) : leaderboard.length === 0 ? (
-              <p className="muted-text">No ranked fans yet. Lock a prediction to get on the board!</p>
-            ) : (
-              <div className="table-wrap">
-                <table className="lb-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">#</th>
-                      <th scope="col">Fan</th>
-                      <th scope="col">Pts</th>
-                      <th scope="col">Exact</th>
-                      <th scope="col">Picks</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {leaderboard.map((row) => (
-                      <tr key={row.user_id}>
-                        <td>{row.rank}</td>
-                        <td>{row.name}</td>
-                        <td className="num-strong">{row.points}</td>
-                        <td>{row.exact_hits}</td>
-                        <td>{row.predictions_scored}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="chip-row">
+                {QUICK_QUESTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    className="prompt-chip"
+                    disabled={askLoading}
+                    onClick={() => void submitQuestion(q)}
+                  >
+                    {q}
+                  </button>
+                ))}
               </div>
-            )}
-          </section>
-        )}
-      </main>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void submitQuestion(askInput);
+                }}
+                className="inline-form"
+              >
+                <label htmlFor="ask-input" className="sr-only">
+                  Ask a match question
+                </label>
+                <input
+                  id="ask-input"
+                  type="text"
+                  maxLength={300}
+                  value={askInput}
+                  onChange={(e) => setAskInput(e.target.value)}
+                  placeholder="Ask about score, player stats, run rate, or last over…"
+                />
+                <button type="submit" className="primary-btn compact-btn" disabled={askLoading}>
+                  {askLoading ? "Checking…" : "Ask"}
+                </button>
+              </form>
+
+              {askError && (
+                <p className="inline-error" role="alert">
+                  {askError}
+                </p>
+              )}
+              {drsError && (
+                <p className="inline-error" role="alert">
+                  {drsError}
+                </p>
+              )}
+
+              {askHistory.length === 0 ? (
+                <p className="muted-text" style={{ marginTop: "0.95rem" }}>
+                  Ask a question above to get verified stats and challenge any claim via DRS.
+                </p>
+              ) : (
+                <ul className="ask-list">
+                  {askHistory.map((item, idx) => {
+                    const claimId = item.response.claimId;
+                    const verdict = claimId ? drsResults[claimId] : undefined;
+                    return (
+                      <li key={`${claimId ?? "refusal"}-${idx}`} className="ask-card">
+                        <p className="ask-q">{item.question}</p>
+                        <p className="ask-a">{item.response.answer}</p>
+                        {claimId && (
+                          <div className="ask-meta">
+                            <span>
+                              Claim <code>{claimId.slice(0, 8)}</code> · Balls:{" "}
+                              {item.response.ball_seqs.length}
+                            </span>
+                            <button
+                              type="button"
+                              className="ghost-btn drs-btn"
+                              disabled={drsLoadingId === claimId}
+                              onClick={() => void handleChallengeClaim(claimId)}
+                            >
+                              {drsLoadingId === claimId ? "Reviewing…" : "Challenge (DRS)"}
+                            </button>
+                          </div>
+                        )}
+                        {verdict && (
+                          <div className={`drs-box drs-${verdict.verdict}`} role="status">
+                            <strong>
+                              {verdict.verdict === "upheld"
+                                ? "DRS UPHELD — Claim verified (review used)"
+                                : "DRS OVERTURNED — Claim wrong (review retained!)"}
+                            </strong>
+                            <p className="drs-detail">
+                              Claimed: <code>{verdict.originalValue}</code> · Recomputed:{" "}
+                              <code>{verdict.recomputedValue}</code>
+                            </p>
+                            <p className="drs-detail">
+                              Supporting balls ({verdict.supportingBalls.length}):{" "}
+                              {verdict.supportingBalls
+                                .map(
+                                  (b) => `#${b.seq} (${b.runs_bat + b.extras}${b.wicket ? "W" : ""})`
+                                )
+                                .join(", ")}
+                            </p>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+
+          {activeTab === "leaderboard" && (
+            <section
+              id="panel-leaderboard"
+              role="tabpanel"
+              aria-labelledby="tab-leaderboard"
+              className="panel-card"
+            >
+              <div className="section-row">
+                <h2 className="section-heading" style={{ margin: 0 }}>
+                  <span className="heading-accent" aria-hidden="true" />
+                  Fan Leaderboard
+                </h2>
+                <button type="button" className="ghost-btn" onClick={() => void loadLeaderboard()}>
+                  Refresh
+                </button>
+              </div>
+
+              {lbLoading && leaderboard.length === 0 ? (
+                <p className="muted-text">Loading rankings…</p>
+              ) : lbError ? (
+                <p className="error-text" role="alert">
+                  {lbError}
+                </p>
+              ) : leaderboard.length === 0 ? (
+                <p className="muted-text">
+                  No ranked fans yet. Lock a prediction to get on the board!
+                </p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="lb-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Rank</th>
+                        <th scope="col">Fan</th>
+                        <th scope="col">Pts</th>
+                        <th scope="col">Exact</th>
+                        <th scope="col">Picks</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {leaderboard.map((row) => (
+                        <tr key={row.user_id}>
+                          <td>
+                            <span
+                              className={`rank-badge ${row.rank <= 3 ? `rank-${row.rank}` : ""}`}
+                            >
+                              {row.rank}
+                            </span>
+                          </td>
+                          <td>
+                            <strong>{row.name}</strong>
+                          </td>
+                          <td className="num-strong">{row.points}</td>
+                          <td>{row.exact_hits}</td>
+                          <td>{row.predictions_scored}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+        </main>
+      </div>
 
       {showAuth && (
         <AuthModal
@@ -1139,6 +1302,6 @@ export default function LiveMatchClient() {
           onAuthenticated={handleAuthenticated}
         />
       )}
-    </div>
+    </>
   );
 }
