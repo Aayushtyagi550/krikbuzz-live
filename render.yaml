@@ -1,6 +1,7 @@
 services:
   - type: web
     name: krikbuzz-server
+    plan: free
     runtime: docker
     rootDir: server
     dockerfilePath: ./Dockerfile
