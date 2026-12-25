@@ -88,9 +88,12 @@ Server modules (`server/src/modules/`):
 
 ## Deployment
 
-- **Live link**: Local instance runs at `http://localhost:3000` (API `http://localhost:4000`, Postgres `127.0.0.1:5432`). Cloud deploy skipped for now (Supabase skipped as requested).
-- **`server/`**: Ready for one-click Render deployment via [render.yaml](render.yaml) (using [server/Dockerfile](server/Dockerfile) + managed Postgres + optional `REDIS_URL` for `G1` multi-instance WS scaling), or any Docker host (Railway, Fly.io).
-- **`web/`**: Deploy on Vercel with Root Directory set to `web` and `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` pointing at the live server. Set `WEB_ORIGIN` on `server/` to the Vercel URL.
+- **Live Web App (Vercel)**: https://krikbuzz-live-six-coral.vercel.app
+- **Live API & WebSocket (Render)**: https://krikbuzz-server-mkso.onrender.com (`wss://krikbuzz-server-mkso.onrender.com/ws`)
+- **Health Check**: https://krikbuzz-server-mkso.onrender.com/api/health
+- **Repository**: https://github.com/Aayushtyagi550/krikbuzz-live
+- **`server/`**: Deployed via [render.yaml](render.yaml) (using [server/Dockerfile](server/Dockerfile) + Render managed Postgres + optional `REDIS_URL` for `G1` multi-instance WS scaling).
+- **`web/`**: Deployed on Vercel with Root Directory set to `web`, `NEXT_PUBLIC_API_URL`, and `NEXT_PUBLIC_WS_URL` pointing at the live Render server. Set `WEB_ORIGIN` on Render to `https://krikbuzz-live-six-coral.vercel.app`.
 
 ## Tests & Checks
 
