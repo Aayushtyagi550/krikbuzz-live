@@ -15,10 +15,10 @@ Server modules (`server/src/modules/`):
 - `matches` — `GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/balls?since=<seq>`, admin-only `POST /api/matches/:id/simulate`
 - `scoring` — pure T20 rules (`overs` and `runRate` from legal balls only; wides/no-balls add runs without incrementing legal balls)
 - `simulator` — DB-backed 2.5 s infinite T20 loop, resumes from Postgres on restart, increments `cycle` on each new match while `seq` never resets, saves before broadcasting
-- `ws` — `WS /ws?matchId=<id>&since=<seq>` replay hub with heartbeat ping/pong and origin enforcement
+- `ws` — `WS /ws?matchId=<id>&since=<seq>` replay hub with heartbeat ping/pong, origin enforcement, and optional **Redis pub/sub** bus (`G1`, enabled automatically when `REDIS_URL` is set)
 - `predictions` — `0-5`, `6-10`, `11+` picks, lock on first delivery of over, score (`10` exact / `3` neighbouring / `0`), void unstarted overs on innings end, public leaderboard
 - `chat` — 5 messages / 10 s per user rate limit, word filter first with LLM moderation fallback (`422` abusive, `429` rate limited)
-- `ai` — single `ai/llm.ts` wrapper (Gemini or Groq with `AbortController` timeout), async commentary (`{"type":"commentary","seq":n,"text":"..."}`), and template-backed Ask the Match
+- `ai` — single `ai/llm.ts` wrapper (Gemini `gemini-flash-lite-latest` or Groq with `AbortController` timeout), async commentary (`{"type":"commentary","seq":n,"text":"..."}`), template-backed Ask the Match, and fact-grounded **Innings Summary** (`G2`, `GET /api/matches/:id/summary`)
 - `drs` — verifiable claims + user reviews (2 per innings, retained when overturned) + admin-only demo wrong claim mode
 
 ## Required Setup Answers
@@ -60,6 +60,7 @@ Server modules (`server/src/modules/`):
 | `GET /api/matches/:id/leaderboard` | Public | `{ leaderboard: [...] }` ranked fans |
 | `POST /api/matches/:id/chat` | Bearer | `{text}`; `422` abusive, `429` rate limited (>5 per 10s) |
 | `POST /api/matches/:id/ask` | Public | `{question}` → `{ answer, claimId, type, subject, ball_seqs }` |
+| `GET /api/matches/:id/summary` | Public | Full batting/bowling scorecard & fact-grounded innings summary (`G2`) |
 | `POST /api/matches/:id/simulate` | Admin | Bowls 1 delivery immediately (`403` for fans) |
 | `POST /api/matches/:id/drs` | Bearer | `{claimId}` → recomputes from stored balls up to claim's latest seq (`upheld` / `overturned`) |
 | `POST /api/matches/:id/drs/demo-wrong` | Admin | Creates a clearly labelled wrong claim for demonstrating overturned verdicts |
@@ -87,9 +88,9 @@ Server modules (`server/src/modules/`):
 
 ## Deployment
 
-- **Live link**: Not yet deployed (local Postgres used; Supabase skipped).
-- **`server/`**: Deploy as a single always-on container using [server/Dockerfile](server/Dockerfile) on Render, Railway, or Fly.io with `DATABASE_URL`, `JWT_SECRET`, `WEB_ORIGIN`, and admin env vars.
-- **`web/`**: Deploy on Vercel with Root Directory set to `web` and `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` pointing at the live server.
+- **Live link**: Local instance runs at `http://localhost:3000` (API `http://localhost:4000`, Postgres `127.0.0.1:5432`). Cloud deploy skipped for now (Supabase skipped as requested).
+- **`server/`**: Ready for one-click Render deployment via [render.yaml](render.yaml) (using [server/Dockerfile](server/Dockerfile) + managed Postgres + optional `REDIS_URL` for `G1` multi-instance WS scaling), or any Docker host (Railway, Fly.io).
+- **`web/`**: Deploy on Vercel with Root Directory set to `web` and `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` pointing at the live server. Set `WEB_ORIGIN` on `server/` to the Vercel URL.
 
 ## Tests & Checks
 

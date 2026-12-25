@@ -22,6 +22,7 @@ export interface AppConfig {
   llmApiKey: string;
   llmModel: string;
   llmTimeoutMs: number;
+  redisUrl: string;
 }
 
 function parseOrigins(raw: string | undefined): string[] {
@@ -63,5 +64,6 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     llmApiKey: (overrides.llmApiKey ?? process.env.LLM_API_KEY ?? "").trim(),
     llmModel: (overrides.llmModel ?? process.env.LLM_MODEL ?? "").trim(),
     llmTimeoutMs: overrides.llmTimeoutMs ?? Number(process.env.LLM_TIMEOUT_MS ?? 3500),
+    redisUrl: (overrides.redisUrl ?? process.env.REDIS_URL ?? "").trim(),
   };
 }

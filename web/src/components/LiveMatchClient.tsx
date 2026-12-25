@@ -19,6 +19,7 @@ import type {
   LeaderboardEntry,
   MatchInfo,
   MatchScoreSummary,
+  MatchSummaryResponse,
   PredictionRecord,
   PublicUser,
 } from "@/lib/types";
@@ -29,14 +30,15 @@ const MATCH_ID = "demo";
 const TOKEN_KEY = "krikbuzz_token";
 
 type ConnState = "connecting" | "live" | "reconnecting" | "error";
-type TabId = "feed" | "predict" | "chat" | "ask" | "leaderboard";
+type TabId = "feed" | "summary" | "predict" | "chat" | "ask" | "leaderboard";
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: "feed", label: "Feed" },
+  { id: "summary", label: "Summary" },
   { id: "predict", label: "Predict" },
   { id: "chat", label: "Chat" },
   { id: "ask", label: "Ask" },
-  { id: "leaderboard", label: "Leaderboard" },
+  { id: "leaderboard", label: "Ranks" },
 ];
 
 const QUICK_QUESTIONS = [
@@ -130,6 +132,11 @@ export default function LiveMatchClient() {
   const [lbLoading, setLbLoading] = useState(false);
   const [lbError, setLbError] = useState<string | null>(null);
 
+  // Innings Summary state (G2)
+  const [summaryData, setSummaryData] = useState<MatchSummaryResponse | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+
   // Admin simulate state
   const [simulating, setSimulating] = useState(false);
   const [simStatus, setSimStatus] = useState<string | null>(null);
@@ -142,6 +149,7 @@ export default function LiveMatchClient() {
   const unmountedRef = useRef<boolean>(false);
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
     feed: null,
+    summary: null,
     predict: null,
     chat: null,
     ask: null,
@@ -167,6 +175,25 @@ export default function LiveMatchClient() {
       if (!unmountedRef.current) {
         setErrorText(err instanceof Error ? err.message : "Failed to load match");
       }
+    }
+  }, []);
+
+  const loadSummary = useCallback(async () => {
+    setSummaryLoading(true);
+    setSummaryError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/summary`, {
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`Failed to load summary (${res.status})`);
+      const data = (await res.json()) as MatchSummaryResponse;
+      if (!unmountedRef.current) setSummaryData(data);
+    } catch (err) {
+      if (!unmountedRef.current) {
+        setSummaryError(err instanceof Error ? err.message : "Could not load summary");
+      }
+    } finally {
+      if (!unmountedRef.current) setSummaryLoading(false);
     }
   }, []);
 
@@ -437,11 +464,12 @@ export default function LiveMatchClient() {
   }, [loadChat, loadLeaderboard, mergeBalls, refetchGap, refreshScore]);
 
   useEffect(() => {
+    if (activeTab === "summary") void loadSummary();
     if (activeTab === "leaderboard") void loadLeaderboard();
     if (activeTab === "chat") void loadChat();
     if (activeTab === "predict" && token) void loadMyPredictions(token);
     if (activeTab === "ask" && token) void loadDrsStatus(token);
-  }, [activeTab, loadChat, loadDrsStatus, loadLeaderboard, loadMyPredictions, token]);
+  }, [activeTab, loadChat, loadDrsStatus, loadLeaderboard, loadMyPredictions, loadSummary, token]);
 
   const handleAuthenticated = (nextToken: string, nextUser: PublicUser) => {
     window.localStorage.setItem(TOKEN_KEY, nextToken);
@@ -924,6 +952,127 @@ export default function LiveMatchClient() {
                     );
                   })}
                 </ul>
+              )}
+            </section>
+          )}
+
+          {activeTab === "summary" && (
+            <section
+              id="panel-summary"
+              role="tabpanel"
+              aria-labelledby="tab-summary"
+              className="panel-card"
+            >
+              <div className="section-row">
+                <h2 className="section-heading" style={{ margin: 0 }}>
+                  <span className="heading-accent" aria-hidden="true" />
+                  Innings Summary &amp; Scorecard
+                </h2>
+                <button type="button" className="ghost-btn" onClick={() => void loadSummary()}>
+                  Refresh
+                </button>
+              </div>
+
+              {summaryLoading && !summaryData ? (
+                <p className="muted-text">Generating innings summary…</p>
+              ) : summaryError ? (
+                <p className="error-text" role="alert">
+                  {summaryError}
+                </p>
+              ) : summaryData ? (
+                <>
+                  <div className="summary-highlight">
+                    <span className="summary-tag">
+                      {summaryData.generatedBy === "llm" ? "AI-Polished · Fact-Grounded" : "Verified Match Facts"}
+                    </span>
+                    <p className="summary-copy">{summaryData.summaryText}</p>
+                    <ul className="facts-list">
+                      {summaryData.headlineFacts.map((fact, idx) => (
+                        <li key={idx}>{fact}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {[summaryData.innings1, summaryData.innings2]
+                    .filter((inn): inn is NonNullable<typeof inn> => inn !== null)
+                    .map((inn) => (
+                      <div key={inn.innings} className="scorecard-block">
+                        <div className="section-row" style={{ marginBottom: "0.45rem" }}>
+                          <h3 className="sub-heading" style={{ margin: 0 }}>
+                            Innings {inn.innings}: {inn.battingTeam}
+                          </h3>
+                          <strong className="num-strong">
+                            {inn.runs}/{inn.wickets} ({inn.overs} ov)
+                          </strong>
+                        </div>
+
+                        {inn.batters.length === 0 ? (
+                          <p className="muted-text">No batting stats yet.</p>
+                        ) : (
+                          <div className="table-wrap">
+                            <table className="lb-table">
+                              <thead>
+                                <tr>
+                                  <th scope="col">Batter</th>
+                                  <th scope="col">R</th>
+                                  <th scope="col">B</th>
+                                  <th scope="col">4s</th>
+                                  <th scope="col">6s</th>
+                                  <th scope="col">SR</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {inn.batters.map((b) => (
+                                  <tr key={b.name}>
+                                    <td>
+                                      <strong>{b.name}</strong>{" "}
+                                      <span className="muted-text">{b.out ? "out" : "not out"}</span>
+                                    </td>
+                                    <td className="num-strong">{b.runs}</td>
+                                    <td>{b.balls}</td>
+                                    <td>{b.fours}</td>
+                                    <td>{b.sixes}</td>
+                                    <td>{b.strikeRate.toFixed(1)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        {inn.bowlers.length > 0 && (
+                          <div className="table-wrap" style={{ marginTop: "0.65rem" }}>
+                            <table className="lb-table">
+                              <thead>
+                                <tr>
+                                  <th scope="col">Bowler</th>
+                                  <th scope="col">O</th>
+                                  <th scope="col">R</th>
+                                  <th scope="col">W</th>
+                                  <th scope="col">Econ</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {inn.bowlers.map((bw) => (
+                                  <tr key={bw.name}>
+                                    <td>
+                                      <strong>{bw.name}</strong>
+                                    </td>
+                                    <td>{bw.overs}</td>
+                                    <td>{bw.runsConceded}</td>
+                                    <td className="num-strong">{bw.wickets}</td>
+                                    <td>{bw.economy.toFixed(2)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                </>
+              ) : (
+                <p className="muted-text">No summary available yet.</p>
               )}
             </section>
           )}

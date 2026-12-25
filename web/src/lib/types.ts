@@ -137,6 +137,20 @@ export interface DrsVerdictResponse {
   maxReviewsPerInnings: number;
 }
 
+export interface MatchSummaryResponse {
+  matchId: string;
+  title: string;
+  cycle: number;
+  status: MatchScoreSummary["status"];
+  resultText: string | null;
+  innings1: InningsSummary;
+  innings2: InningsSummary | null;
+  summaryText: string;
+  headlineFacts: string[];
+  generatedBy: "template" | "llm";
+  updatedAt: string;
+}
+
 export interface BallWsMessage extends BallRecord {
   type: "ball";
 }

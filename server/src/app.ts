@@ -9,6 +9,8 @@ import { createAskRouter } from "./modules/ai/ask.routes.js";
 import { AskService } from "./modules/ai/ask.js";
 import { CommentaryService } from "./modules/ai/commentary.js";
 import { createLlmClient, type LlmClient } from "./modules/ai/llm.js";
+import { createSummaryRouter } from "./modules/ai/summary.routes.js";
+import { SummaryService } from "./modules/ai/summary.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
 import { createChatRouter } from "./modules/chat/chat.routes.js";
@@ -19,12 +21,15 @@ import { createMatchesRouter } from "./modules/matches/matches.routes.js";
 import { createPredictionsRouter } from "./modules/predictions/predictions.routes.js";
 import { PredictionsService } from "./modules/predictions/predictions.service.js";
 import { MatchSimulator } from "./modules/simulator/simulator.js";
+import { createRealtimeBus } from "./modules/ws/realtimeBus.js";
 import { WsHub } from "./modules/ws/ws.hub.js";
 
 export interface AppDependencies {
   pool: Pool;
   config: Pick<AppConfig, "webOrigins" | "jwtSecret" | "jwtExpiresIn"> &
-    Partial<Pick<AppConfig, "llmProvider" | "llmApiKey" | "llmModel" | "llmTimeoutMs">>;
+    Partial<
+      Pick<AppConfig, "llmProvider" | "llmApiKey" | "llmModel" | "llmTimeoutMs" | "redisUrl">
+    >;
   simulator?: MatchSimulator;
   wsHub?: WsHub;
   llm?: LlmClient;
@@ -70,6 +75,7 @@ export function createApp({ pool, config, simulator, wsHub, llm }: AppDependenci
     wsHub ??
     new WsHub(pool, {
       allowedOrigins: config.webOrigins,
+      bus: createRealtimeBus(config.redisUrl),
     });
 
   const activeLlm =
@@ -83,6 +89,7 @@ export function createApp({ pool, config, simulator, wsHub, llm }: AppDependenci
 
   const commentaryService = new CommentaryService(pool, activeLlm, activeWsHub);
   const askService = new AskService(pool, activeLlm);
+  const summaryService = new SummaryService(pool, activeLlm);
   const drsService = new DrsService(pool);
   const chatService = new ChatService(pool, activeLlm, activeWsHub);
   const predictionsService = new PredictionsService(pool);
@@ -102,6 +109,7 @@ export function createApp({ pool, config, simulator, wsHub, llm }: AppDependenci
   app.use("/api/matches", createPredictionsRouter(predictionsService, authMiddleware));
   app.use("/api/matches", createChatRouter(chatService, authMiddleware));
   app.use("/api/matches", createAskRouter(askService));
+  app.use("/api/matches", createSummaryRouter(summaryService));
   app.use("/api/matches", createDrsRouter(drsService, authMiddleware));
 
   app.use((_req, res) => {

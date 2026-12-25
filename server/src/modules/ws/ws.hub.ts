@@ -3,6 +3,7 @@ import type { Socket } from "node:net";
 import type { Pool } from "pg";
 import { WebSocket, WebSocketServer } from "ws";
 import type { BallRecord } from "../scoring/scoring.js";
+import { InMemoryBus, type RealtimeBus } from "./realtimeBus.js";
 
 export interface BallWsMessage extends BallRecord {
   type: "ball";
@@ -39,6 +40,7 @@ interface ClientState {
 export interface WsHubOptions {
   allowedOrigins: string[];
   heartbeatIntervalMs?: number;
+  bus?: RealtimeBus;
 }
 
 function parseSince(raw: string | null): number | null {
@@ -67,6 +69,7 @@ export class WsHub {
   private readonly clientsByMatch = new Map<string, Set<ClientState>>();
   private readonly allowedOrigins: Set<string>;
   private readonly heartbeatIntervalMs: number;
+  private readonly bus: RealtimeBus;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private upgradeHandler:
     | ((req: http.IncomingMessage, socket: Socket, head: Buffer) => void)
@@ -77,6 +80,10 @@ export class WsHub {
     this.wss = new WebSocketServer({ noServer: true });
     this.allowedOrigins = new Set(options.allowedOrigins);
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 30_000;
+    this.bus = options.bus ?? new InMemoryBus();
+    this.bus.subscribe((matchId, message) => {
+      this.deliverLocal(matchId, message);
+    });
   }
 
   attach(server: http.Server): void {
@@ -92,7 +99,7 @@ export class WsHub {
     this.heartbeatTimer.unref();
   }
 
-  close(): Promise<void> {
+  async close(): Promise<void> {
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -110,6 +117,8 @@ export class WsHub {
       set.clear();
     }
     this.clientsByMatch.clear();
+
+    await this.bus.close();
 
     return new Promise((resolve) => {
       this.wss.close(() => resolve());
@@ -150,6 +159,11 @@ export class WsHub {
   }
 
   private broadcastToMatch(matchId: string, message: WsOutgoingMessage): void {
+    this.deliverLocal(matchId, message);
+    void this.bus.publish(matchId, message);
+  }
+
+  private deliverLocal(matchId: string, message: WsOutgoingMessage): void {
     const clients = this.clientsByMatch.get(matchId);
     if (!clients || clients.size === 0) {
       return;
