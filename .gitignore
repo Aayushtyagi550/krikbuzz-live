@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.next/
+out/
+.env
+.env.local
+.env.*.local
+*.log
+.pgdata/
+coverage/
+tsconfig.tsbuildinfo
