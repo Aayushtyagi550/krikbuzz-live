@@ -1,14 +1,45 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import AuthModal from "@/components/AuthModal";
 import { computeReconnectDelayMs, mergeBallsWithGapCheck } from "@/lib/ballStream";
-import type { BallRecord, BallWsMessage, MatchInfo, MatchScoreSummary } from "@/lib/types";
+import type {
+  AskResponse,
+  BallRecord,
+  BallWsMessage,
+  ChatMessageRecord,
+  ChatWsMessage,
+  CommentaryWsMessage,
+  LeaderboardEntry,
+  MatchInfo,
+  MatchScoreSummary,
+  PredictionRecord,
+  PublicUser,
+} from "@/lib/types";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").replace(/\/+$/, "");
 const WS_URL = (process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:4000/ws").replace(/\/+$/, "");
 const MATCH_ID = "demo";
+const TOKEN_KEY = "krikbuzz_token";
 
 type ConnState = "connecting" | "live" | "reconnecting" | "error";
+type TabId = "feed" | "predict" | "chat" | "ask" | "leaderboard";
+
+const TABS: Array<{ id: TabId; label: string }> = [
+  { id: "feed", label: "Feed" },
+  { id: "predict", label: "Predict" },
+  { id: "chat", label: "Chat" },
+  { id: "ask", label: "Ask" },
+  { id: "leaderboard", label: "Leaderboard" },
+];
+
+const QUICK_QUESTIONS = [
+  "What is the current score?",
+  "Who is the top scorer?",
+  "What is the run rate?",
+  "Summarize the last over",
+  "Who will win this match?",
+];
 
 function formatBallBadge(ball: BallRecord): { label: string; tone: string } {
   if (ball.wicket) return { label: "W", tone: "badge-wicket" };
@@ -27,6 +58,7 @@ function formatOverLabel(ball: BallRecord): string {
 }
 
 export default function LiveMatchClient() {
+  const [activeTab, setActiveTab] = useState<TabId>("feed");
   const [match, setMatch] = useState<MatchInfo | null>(null);
   const [score, setScore] = useState<MatchScoreSummary | null>(null);
   const [balls, setBalls] = useState<BallRecord[]>([]);
@@ -34,20 +66,63 @@ export default function LiveMatchClient() {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<PublicUser | null>(null);
+  const [showAuth, setShowAuth] = useState(false);
+
+  // Predict state
+  const [predInnings, setPredInnings] = useState<1 | 2>(1);
+  const [predOver, setPredOver] = useState<number>(2);
+  const [predBucket, setPredBucket] = useState<"0-5" | "6-10" | "11+">("6-10");
+  const [myPredictions, setMyPredictions] = useState<PredictionRecord[]>([]);
+  const [predLoading, setPredLoading] = useState(false);
+  const [predStatus, setPredStatus] = useState<string | null>(null);
+  const [predError, setPredError] = useState<string | null>(null);
+
+  // Chat state
+  const [chatMessages, setChatMessages] = useState<ChatMessageRecord[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatSending, setChatSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  // Ask state
+  const [askInput, setAskInput] = useState("");
+  const [askLoading, setAskLoading] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
+  const [askHistory, setAskHistory] = useState<Array<{ question: string; response: AskResponse }>>([]);
+
+  // Leaderboard state
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [lbLoading, setLbLoading] = useState(false);
+  const [lbError, setLbError] = useState<string | null>(null);
+
+  // Admin simulate state
+  const [simulating, setSimulating] = useState(false);
+  const [simStatus, setSimStatus] = useState<string | null>(null);
+
   const lastSeqRef = useRef<number>(0);
   const refillingRef = useRef<boolean>(false);
   const reconnectAttemptRef = useRef<number>(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const unmountedRef = useRef<boolean>(false);
+  const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
+    feed: null,
+    predict: null,
+    chat: null,
+    ask: null,
+    leaderboard: null,
+  });
 
   const refreshScore = useCallback(async () => {
     try {
       const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}`, { cache: "no-store" });
-      if (!res.ok) {
-        throw new Error(`Match fetch failed (${res.status})`);
-      }
-      const data = (await res.json()) as { match: MatchInfo; score: MatchScoreSummary };
+      if (!res.ok) throw new Error(`Match fetch failed (${res.status})`);
+      const data = (await res.json()) as {
+        match: MatchInfo;
+        score: MatchScoreSummary;
+      };
       if (!unmountedRef.current) {
         setMatch(data.match);
         setScore(data.score);
@@ -57,6 +132,57 @@ export default function LiveMatchClient() {
       if (!unmountedRef.current) {
         setErrorText(err instanceof Error ? err.message : "Failed to load match");
       }
+    }
+  }, []);
+
+  const loadLeaderboard = useCallback(async () => {
+    setLbLoading(true);
+    setLbError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/leaderboard`, {
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`Failed to load leaderboard (${res.status})`);
+      const data = (await res.json()) as { leaderboard: LeaderboardEntry[] };
+      if (!unmountedRef.current) setLeaderboard(data.leaderboard);
+    } catch (err) {
+      if (!unmountedRef.current) {
+        setLbError(err instanceof Error ? err.message : "Could not load leaderboard");
+      }
+    } finally {
+      if (!unmountedRef.current) setLbLoading(false);
+    }
+  }, []);
+
+  const loadChat = useCallback(async () => {
+    setChatLoading(true);
+    setChatError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/chat`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`Failed to load chat (${res.status})`);
+      const data = (await res.json()) as { messages: ChatMessageRecord[] };
+      if (!unmountedRef.current) setChatMessages(data.messages);
+    } catch (err) {
+      if (!unmountedRef.current) {
+        setChatError(err instanceof Error ? err.message : "Could not load chat");
+      }
+    } finally {
+      if (!unmountedRef.current) setChatLoading(false);
+    }
+  }, []);
+
+  const loadMyPredictions = useCallback(async (authToken: string) => {
+    setPredLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/predictions/me`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { predictions: PredictionRecord[] };
+      if (!unmountedRef.current) setMyPredictions(data.predictions);
+    } finally {
+      if (!unmountedRef.current) setPredLoading(false);
     }
   }, []);
 
@@ -90,6 +216,37 @@ export default function LiveMatchClient() {
     }
   }, [mergeBalls, refreshScore]);
 
+  // Restore saved session if present.
+  useEffect(() => {
+    const saved = window.localStorage.getItem(TOKEN_KEY);
+    if (!saved) return;
+    fetch(`${API_URL}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${saved}` },
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          window.localStorage.removeItem(TOKEN_KEY);
+          return;
+        }
+        const data = (await res.json()) as { user: PublicUser };
+        setToken(saved);
+        setUser(data.user);
+        void loadMyPredictions(saved);
+      })
+      .catch(() => undefined);
+  }, [loadMyPredictions]);
+
+  // Default prediction target to next open over.
+  useEffect(() => {
+    if (!score) return;
+    setPredInnings(score.currentInnings);
+    if (score.nextOverToPredict !== null) {
+      setPredOver(score.nextOverToPredict);
+    }
+  }, [score?.currentInnings, score?.nextOverToPredict]);
+
+  // Live WS connection + replay.
   useEffect(() => {
     unmountedRef.current = false;
 
@@ -111,27 +268,35 @@ export default function LiveMatchClient() {
       ws.onmessage = (event) => {
         if (unmountedRef.current) return;
         try {
-          const msg = JSON.parse(String(event.data)) as Partial<BallWsMessage>;
+          const msg = JSON.parse(String(event.data)) as
+            | BallWsMessage
+            | CommentaryWsMessage
+            | ChatWsMessage;
+
           if (msg.type === "ball" && typeof msg.seq === "number") {
-            const ball = msg as BallWsMessage;
-            if (ball.seq <= lastSeqRef.current) {
-              return;
-            }
-            if (lastSeqRef.current > 0 && ball.seq > lastSeqRef.current + 1) {
+            if (msg.seq <= lastSeqRef.current) return;
+            if (lastSeqRef.current > 0 && msg.seq > lastSeqRef.current + 1) {
               void refetchGap();
             }
-            mergeBalls([ball]);
+            mergeBalls([msg]);
             void refreshScore();
+          } else if (msg.type === "commentary" && typeof msg.seq === "number") {
+            setBalls((prev) =>
+              prev.map((ball) => (ball.seq === msg.seq ? { ...ball, commentary: msg.text } : ball))
+            );
+          } else if (msg.type === "chat" && msg.id) {
+            setChatMessages((prev) => {
+              if (prev.some((m) => m.id === msg.id)) return prev;
+              return [...prev, msg].slice(-60);
+            });
           }
         } catch {
-          // Ignore malformed frame.
+          // Ignore malformed WS frames.
         }
       };
 
       ws.onerror = () => {
-        if (!unmountedRef.current) {
-          setConnState("reconnecting");
-        }
+        if (!unmountedRef.current) setConnState("reconnecting");
       };
 
       ws.onclose = () => {
@@ -169,38 +334,201 @@ export default function LiveMatchClient() {
     };
 
     void init();
+    void loadChat();
+    void loadLeaderboard();
 
     return () => {
       unmountedRef.current = true;
-      if (reconnectTimerRef.current) {
-        clearTimeout(reconnectTimerRef.current);
-      }
-      if (socketRef.current) {
-        socketRef.current.close();
-      }
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      if (socketRef.current) socketRef.current.close();
     };
-  }, [mergeBalls, refetchGap, refreshScore]);
+  }, [loadChat, loadLeaderboard, mergeBalls, refetchGap, refreshScore]);
+
+  useEffect(() => {
+    if (activeTab === "leaderboard") void loadLeaderboard();
+    if (activeTab === "chat") void loadChat();
+    if (activeTab === "predict" && token) void loadMyPredictions(token);
+  }, [activeTab, loadChat, loadLeaderboard, loadMyPredictions, token]);
+
+  const handleAuthenticated = (nextToken: string, nextUser: PublicUser) => {
+    window.localStorage.setItem(TOKEN_KEY, nextToken);
+    setToken(nextToken);
+    setUser(nextUser);
+    void loadMyPredictions(nextToken);
+  };
+
+  const handleLogout = () => {
+    window.localStorage.removeItem(TOKEN_KEY);
+    setToken(null);
+    setUser(null);
+    setMyPredictions([]);
+  };
+
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    let nextIndex = -1;
+    if (e.key === "ArrowRight") nextIndex = (currentIndex + 1) % TABS.length;
+    else if (e.key === "ArrowLeft") nextIndex = (currentIndex - 1 + TABS.length) % TABS.length;
+    else if (e.key === "Home") nextIndex = 0;
+    else if (e.key === "End") nextIndex = TABS.length - 1;
+    if (nextIndex === -1) return;
+    e.preventDefault();
+    const nextTab = TABS[nextIndex].id;
+    setActiveTab(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  };
+
+  const handlePredictSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token) {
+      setShowAuth(true);
+      return;
+    }
+    setPredError(null);
+    setPredStatus(null);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/predictions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          innings: predInnings,
+          over: predOver,
+          bucket: predBucket,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? `Prediction rejected (${res.status})`);
+      }
+      setPredStatus(`Locked pick: Innings ${predInnings}, Over ${predOver} → ${predBucket}`);
+      await loadMyPredictions(token);
+    } catch (err) {
+      setPredError(err instanceof Error ? err.message : "Could not submit prediction");
+    }
+  };
+
+  const handleChatSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token) {
+      setShowAuth(true);
+      return;
+    }
+    const text = chatInput.trim();
+    if (!text) return;
+    setChatSending(true);
+    setChatError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/chat`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ text }),
+      });
+      const data = (await res.json()) as { message?: ChatMessageRecord; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? `Chat rejected (${res.status})`);
+      }
+      if (data.message) {
+        setChatMessages((prev) =>
+          prev.some((m) => m.id === data.message!.id) ? prev : [...prev, data.message!].slice(-60)
+        );
+      }
+      setChatInput("");
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : "Failed to send message");
+    } finally {
+      setChatSending(false);
+    }
+  };
+
+  const submitQuestion = async (question: string) => {
+    const trimmed = question.trim();
+    if (!trimmed) return;
+    setAskLoading(true);
+    setAskError(null);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/ask`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: trimmed }),
+      });
+      const data = (await res.json()) as AskResponse & { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? `Ask request failed (${res.status})`);
+      }
+      setAskHistory((prev) => [{ question: trimmed, response: data }, ...prev].slice(0, 12));
+      setAskInput("");
+    } catch (err) {
+      setAskError(err instanceof Error ? err.message : "Failed to ask the match");
+    } finally {
+      setAskLoading(false);
+    }
+  };
+
+  const handleSimulateBall = async () => {
+    if (!token || user?.role !== "admin") return;
+    setSimulating(true);
+    setSimStatus(null);
+    try {
+      const res = await fetch(`${API_URL}/api/matches/${MATCH_ID}/simulate`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json()) as { ball?: BallRecord; error?: string };
+      if (!res.ok) throw new Error(data.error ?? "Simulate failed");
+      if (data.ball) {
+        mergeBalls([data.ball]);
+        void refreshScore();
+        setSimStatus(`Bowled seq #${data.ball.seq}`);
+      }
+    } catch (err) {
+      setSimStatus(err instanceof Error ? err.message : "Simulate failed");
+    } finally {
+      setSimulating(false);
+    }
+  };
 
   const current = score?.current;
   const recentBalls = balls.slice(0, 12).reverse();
 
   return (
-    <main className="page-shell">
+    <div className="page-shell">
+      <a href="#main-panel" className="skip-link">
+        Skip to match content
+      </a>
+
       <header className="top-bar">
         <div>
           <h1 className="brand-title">Krikbuzz Live</h1>
           <p className="brand-subtitle">{match?.title ?? "IND vs AUS · T20 Demo"}</p>
         </div>
-        <span className={`conn-pill conn-${connState}`} role="status">
-          <span className="conn-dot" aria-hidden="true" />
-          {connState === "live"
-            ? "Live"
-            : connState === "connecting"
-              ? "Connecting"
-              : connState === "reconnecting"
-                ? "Reconnecting"
-                : "Offline"}
-        </span>
+
+        <div className="top-actions">
+          <span className={`conn-pill conn-${connState}`} role="status">
+            <span className="conn-dot" aria-hidden="true" />
+            {connState === "live"
+              ? "Live"
+              : connState === "connecting"
+                ? "Connecting"
+                : connState === "reconnecting"
+                  ? "Reconnecting"
+                  : "Offline"}
+          </span>
+
+          {user ? (
+            <button type="button" className="ghost-btn" onClick={handleLogout}>
+              {user.name} ({user.role}) · Sign out
+            </button>
+          ) : (
+            <button type="button" className="primary-btn compact-btn" onClick={() => setShowAuth(true)}>
+              Sign in
+            </button>
+          )}
+        </div>
       </header>
 
       <section className="scorecard" aria-live="polite" aria-label="Live scoreboard">
@@ -242,11 +570,29 @@ export default function LiveMatchClient() {
                 {recentBalls.map((ball) => {
                   const badge = formatBallBadge(ball);
                   return (
-                    <span key={ball.seq} className={`ball-chip ${badge.tone}`} title={`Seq #${ball.seq}`}>
+                    <span
+                      key={ball.seq}
+                      className={`ball-chip ${badge.tone}`}
+                      title={`Seq #${ball.seq}`}
+                    >
                       {badge.label}
                     </span>
                   );
                 })}
+              </div>
+            )}
+
+            {user?.role === "admin" && (
+              <div className="admin-bar">
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  onClick={handleSimulateBall}
+                  disabled={simulating}
+                >
+                  {simulating ? "Bowling…" : "Admin: Bowl 1 Ball"}
+                </button>
+                {simStatus && <span className="muted-text">{simStatus}</span>}
               </div>
             )}
           </>
@@ -255,35 +601,360 @@ export default function LiveMatchClient() {
         )}
       </section>
 
-      <section className="feed-card" aria-label="Ball-by-ball feed">
-        <h2 className="section-heading">Ball-by-Ball Feed</h2>
-        {balls.length === 0 ? (
-          <p className="muted-text">
-            {loading ? "Fetching deliveries…" : "No deliveries bowled yet. Waiting for live stream…"}
-          </p>
-        ) : (
-          <ul className="feed-list">
-            {balls.map((ball) => {
-              const badge = formatBallBadge(ball);
-              return (
-                <li key={ball.seq} className="feed-item">
-                  <div className="feed-left">
-                    <span className="over-stamp">{formatOverLabel(ball)}</span>
-                    <span className={`ball-chip ${badge.tone}`}>{badge.label}</span>
-                  </div>
-                  <div className="feed-body">
-                    <p className="feed-matchup">
-                      {ball.bowler} to {ball.batter}
-                      <span className="seq-tag">#{ball.seq}</span>
-                    </p>
-                    <p className="feed-commentary">{ball.commentary}</p>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+      <nav className="tab-bar" role="tablist" aria-label="Match centre views">
+        {TABS.map((tab, index) => (
+          <button
+            key={tab.id}
+            ref={(el) => {
+              tabRefs.current[tab.id] = el;
+            }}
+            id={`tab-${tab.id}`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            aria-controls={`panel-${tab.id}`}
+            tabIndex={activeTab === tab.id ? 0 : -1}
+            className={`tab-btn ${activeTab === tab.id ? "active" : ""}`}
+            onClick={() => setActiveTab(tab.id)}
+            onKeyDown={(e) => handleTabKeyDown(e, index)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      <main id="main-panel">
+        {activeTab === "feed" && (
+          <section
+            id="panel-feed"
+            role="tabpanel"
+            aria-labelledby="tab-feed"
+            className="panel-card"
+          >
+            <h2 className="section-heading">Ball-by-Ball Feed</h2>
+            {balls.length === 0 ? (
+              <p className="muted-text">
+                {loading
+                  ? "Fetching deliveries…"
+                  : "No deliveries bowled yet. Waiting for live stream…"}
+              </p>
+            ) : (
+              <ul className="feed-list">
+                {balls.map((ball) => {
+                  const badge = formatBallBadge(ball);
+                  return (
+                    <li key={ball.seq} className="feed-item">
+                      <div className="feed-left">
+                        <span className="over-stamp">{formatOverLabel(ball)}</span>
+                        <span className={`ball-chip ${badge.tone}`}>{badge.label}</span>
+                      </div>
+                      <div className="feed-body">
+                        <p className="feed-matchup">
+                          <span>
+                            {ball.bowler} to {ball.batter}
+                          </span>
+                          <span className="seq-tag">#{ball.seq}</span>
+                        </p>
+                        <p className="feed-commentary">{ball.commentary}</p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
         )}
-      </section>
-    </main>
+
+        {activeTab === "predict" && (
+          <section
+            id="panel-predict"
+            role="tabpanel"
+            aria-labelledby="tab-predict"
+            className="panel-card"
+          >
+            <h2 className="section-heading">Predict the Next Over</h2>
+            <p className="helper-text">
+              Exact bucket = 10 pts · Neighbouring bucket = 3 pts · Locks on the first ball of the over.
+            </p>
+
+            <form onSubmit={handlePredictSubmit} className="stack-form">
+              <div className="form-row">
+                <div className="field-group">
+                  <label htmlFor="pred-innings">Innings</label>
+                  <select
+                    id="pred-innings"
+                    value={predInnings}
+                    onChange={(e) => setPredInnings(Number(e.target.value) as 1 | 2)}
+                  >
+                    <option value={1}>Innings 1 ({score?.innings1.battingTeam ?? "IND"})</option>
+                    <option value={2}>Innings 2 ({score?.innings1.bowlingTeam ?? "AUS"})</option>
+                  </select>
+                </div>
+
+                <div className="field-group">
+                  <label htmlFor="pred-over">Over (1–20)</label>
+                  <input
+                    id="pred-over"
+                    type="number"
+                    min={1}
+                    max={20}
+                    required
+                    value={predOver}
+                    onChange={(e) => setPredOver(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              <fieldset className="bucket-group">
+                <legend>Runs in Over {predOver}</legend>
+                <div className="bucket-grid">
+                  {(["0-5", "6-10", "11+"] as const).map((bucket) => (
+                    <button
+                      key={bucket}
+                      type="button"
+                      className={`bucket-btn ${predBucket === bucket ? "active" : ""}`}
+                      aria-pressed={predBucket === bucket}
+                      onClick={() => setPredBucket(bucket)}
+                    >
+                      {bucket}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+
+              {predError && (
+                <p className="inline-error" role="alert">
+                  {predError}
+                </p>
+              )}
+              {predStatus && (
+                <p className="inline-success" role="status">
+                  {predStatus}
+                </p>
+              )}
+
+              <button type="submit" className="primary-btn">
+                {user ? "Lock Prediction" : "Sign in to Predict"}
+              </button>
+            </form>
+
+            <div className="sub-section">
+              <h3 className="sub-heading">Your Picks (Cycle {score?.cycle ?? 1})</h3>
+              {!user ? (
+                <p className="muted-text">Sign in to track your predictions and points.</p>
+              ) : predLoading ? (
+                <p className="muted-text">Loading picks…</p>
+              ) : myPredictions.length === 0 ? (
+                <p className="muted-text">No predictions placed in this cycle yet.</p>
+              ) : (
+                <ul className="simple-list">
+                  {myPredictions.map((p) => (
+                    <li key={p.id} className="simple-row">
+                      <span>
+                        Inn {p.innings} · Over {p.over} · <strong>{p.bucket}</strong>
+                      </span>
+                      <span className={`status-pill status-${p.status}`}>
+                        {p.status === "scored"
+                          ? `${p.points ?? 0} pts`
+                          : p.status === "void"
+                            ? "Void"
+                            : "Pending"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        )}
+
+        {activeTab === "chat" && (
+          <section
+            id="panel-chat"
+            role="tabpanel"
+            aria-labelledby="tab-chat"
+            className="panel-card"
+          >
+            <h2 className="section-heading">Fan Chat</h2>
+            <p className="helper-text">Moderated live · Max 5 messages per 10 seconds.</p>
+
+            {chatLoading && chatMessages.length === 0 ? (
+              <p className="muted-text">Loading messages…</p>
+            ) : chatMessages.length === 0 ? (
+              <p className="muted-text">No chat messages yet. Say hello!</p>
+            ) : (
+              <ul className="chat-list" aria-live="polite">
+                {chatMessages.map((msg) => (
+                  <li key={msg.id} className="chat-item">
+                    <span className="chat-author">{msg.user_name}</span>
+                    <span className="chat-text">{msg.text}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <form onSubmit={handleChatSubmit} className="inline-form">
+              <label htmlFor="chat-input" className="sr-only">
+                Chat message
+              </label>
+              <input
+                id="chat-input"
+                type="text"
+                maxLength={400}
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder={user ? "Share your reaction…" : "Sign in to chat…"}
+              />
+              <button type="submit" className="primary-btn compact-btn" disabled={chatSending}>
+                {chatSending ? "Sending…" : "Send"}
+              </button>
+            </form>
+
+            {chatError && (
+              <p className="inline-error" role="alert">
+                {chatError}
+              </p>
+            )}
+          </section>
+        )}
+
+        {activeTab === "ask" && (
+          <section
+            id="panel-ask"
+            role="tabpanel"
+            aria-labelledby="tab-ask"
+            className="panel-card"
+          >
+            <h2 className="section-heading">Ask the Match</h2>
+            <p className="helper-text">
+              Stats are computed strictly from stored balls in the current cycle. Predictions and opinions are refused.
+            </p>
+
+            <div className="chip-row">
+              {QUICK_QUESTIONS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  className="prompt-chip"
+                  disabled={askLoading}
+                  onClick={() => void submitQuestion(q)}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitQuestion(askInput);
+              }}
+              className="inline-form"
+            >
+              <label htmlFor="ask-input" className="sr-only">
+                Ask a match question
+              </label>
+              <input
+                id="ask-input"
+                type="text"
+                maxLength={300}
+                value={askInput}
+                onChange={(e) => setAskInput(e.target.value)}
+                placeholder="Ask about score, player stats, run rate, or last over…"
+              />
+              <button type="submit" className="primary-btn compact-btn" disabled={askLoading}>
+                {askLoading ? "Checking…" : "Ask"}
+              </button>
+            </form>
+
+            {askError && (
+              <p className="inline-error" role="alert">
+                {askError}
+              </p>
+            )}
+
+            {askHistory.length === 0 ? (
+              <p className="muted-text" style={{ marginTop: "0.9rem" }}>
+                Try asking a question above to see verified stats and claim references.
+              </p>
+            ) : (
+              <ul className="ask-list">
+                {askHistory.map((item, idx) => (
+                  <li key={`${item.response.claimId ?? "refusal"}-${idx}`} className="ask-card">
+                    <p className="ask-q">{item.question}</p>
+                    <p className="ask-a">{item.response.answer}</p>
+                    {item.response.claimId && (
+                      <p className="ask-meta">
+                        Claim ID: <code>{item.response.claimId.slice(0, 8)}</code> · Balls:{" "}
+                        {item.response.ball_seqs.length}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {activeTab === "leaderboard" && (
+          <section
+            id="panel-leaderboard"
+            role="tabpanel"
+            aria-labelledby="tab-leaderboard"
+            className="panel-card"
+          >
+            <div className="section-row">
+              <h2 className="section-heading">Leaderboard</h2>
+              <button type="button" className="ghost-btn" onClick={() => void loadLeaderboard()}>
+                Refresh
+              </button>
+            </div>
+
+            {lbLoading && leaderboard.length === 0 ? (
+              <p className="muted-text">Loading rankings…</p>
+            ) : lbError ? (
+              <p className="error-text" role="alert">
+                {lbError}
+              </p>
+            ) : leaderboard.length === 0 ? (
+              <p className="muted-text">No ranked fans yet. Lock a prediction to get on the board!</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="lb-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">#</th>
+                      <th scope="col">Fan</th>
+                      <th scope="col">Pts</th>
+                      <th scope="col">Exact</th>
+                      <th scope="col">Picks</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {leaderboard.map((row) => (
+                      <tr key={row.user_id}>
+                        <td>{row.rank}</td>
+                        <td>{row.name}</td>
+                        <td className="num-strong">{row.points}</td>
+                        <td>{row.exact_hits}</td>
+                        <td>{row.predictions_scored}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+      </main>
+
+      {showAuth && (
+        <AuthModal
+          apiUrl={API_URL}
+          onClose={() => setShowAuth(false)}
+          onAuthenticated={handleAuthenticated}
+        />
+      )}
+    </div>
   );
 }

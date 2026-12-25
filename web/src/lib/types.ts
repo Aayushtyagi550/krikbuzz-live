@@ -77,6 +77,77 @@ export interface MatchInfo {
   team_b: string;
 }
 
+export interface PublicUser {
+  id: string;
+  email: string;
+  name: string;
+  role: "fan" | "admin";
+}
+
+export interface PredictionRecord {
+  id: string;
+  user_id: string;
+  match_id: string;
+  cycle: number;
+  innings: number;
+  over: number;
+  bucket: "0-5" | "6-10" | "11+";
+  points: number | null;
+  status: "pending" | "scored" | "void";
+  created_at: string;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  user_id: string;
+  name: string;
+  points: number;
+  exact_hits: number;
+  predictions_scored: number;
+  predictions_void: number;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  user_id: string;
+  user_name: string;
+  match_id: string;
+  text: string;
+  created_at: string;
+}
+
+export interface AskResponse {
+  answer: string;
+  claimId: string | null;
+  type: string;
+  subject: string | null;
+  ball_seqs: number[];
+}
+
+export interface DrsVerdictResponse {
+  reviewId: string;
+  claimId: string;
+  verdict: "upheld" | "overturned";
+  originalValue: string;
+  recomputedValue: string;
+  recomputedAnswer: string;
+  supportingBalls: BallRecord[];
+  reviewsRemaining: number;
+  reviewsUsed: number;
+  maxReviewsPerInnings: number;
+}
+
 export interface BallWsMessage extends BallRecord {
   type: "ball";
+}
+
+export interface CommentaryWsMessage {
+  type: "commentary";
+  match_id: string;
+  seq: number;
+  text: string;
+}
+
+export interface ChatWsMessage extends ChatMessageRecord {
+  type: "chat";
 }
